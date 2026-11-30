@@ -1,0 +1,143 @@
+export type SourceStatus = "confirmed" | "inferred" | "missing" | "unverified";
+export interface Sourced {
+  status: SourceStatus;
+  pages: number[];
+  quote?: string | null;
+  note?: string | null;
+}
+export interface Item extends Sourced {
+  label: string;
+  value: string | null;
+}
+export interface TimelineEvent extends Sourced {
+  start: string | null;
+  end: string | null;
+  activity: string;
+  venue: string | null;
+  location_detail?: string | null;
+  responsible: string | null;
+}
+export interface KnowledgeBase {
+  title: string;
+  overview: Item[];
+  timeline: TimelineEvent[];
+  timeline_notes: Item[];
+  human_resources: Item[];
+  venues: (Sourced & {
+    name: string;
+    usage: string | null;
+    capacity: number | null;
+  })[];
+  equipment: Item[];
+  budget: Item[];
+  constraints: Item[];
+  participant_profiles: Item[];
+  scenarios: { title: string; fields: Item[] }[];
+  dependencies: (Sourced & {
+    source_event: string;
+    triggered_event: string | null;
+    subsequent_impact: string | null;
+    final_impact: string | null;
+  })[];
+  risks: (Sourced & {
+    risk: string;
+    probability: string | null;
+    impact: string | null;
+    mitigation: string | null;
+  })[];
+  contingency: Item[];
+  data_issues: { description: string; pages: number[] }[];
+  required_data: { item: string; purpose: string | null; priority: string }[];
+}
+export interface KnowledgeResponse {
+  schema_version: string;
+  generated_at: string;
+  source: { file_name: string; document_id: string };
+  markdown: string;
+  knowledge_base: KnowledgeBase;
+}
+export interface AIRisk {
+  title: string;
+  trigger: string;
+  impact: string;
+  mitigation: string;
+  responsible: string | null;
+  delay_min: number | null;
+  delay_max: number | null;
+  basis: string;
+}
+export interface EventInsight {
+  timeline_index: number;
+  description: string;
+  resources: {
+    name: string;
+    quantity: string | null;
+    source: "document" | "suggested";
+  }[];
+  risks: AIRisk[];
+}
+export interface Analysis {
+  category: string;
+  category_reason: string;
+  summary: string;
+  organizer: string | null;
+  coordinator: string | null;
+  events: EventInsight[];
+  model: string;
+}
+export interface EventModel {
+  name: string;
+  resources: { id: string; capacity: number }[];
+  activities: {
+    id: string;
+    planned_start_min: number;
+    duration_min: number;
+    resource_id?: string | null;
+    depends_on: string[];
+  }[];
+  agents: { role: string; count: number; behavior_modules: string[] }[];
+}
+export interface SimulationResult {
+  model_name: string;
+  seed: number;
+  completed_activities: number;
+  total_activities: number;
+  makespan_min: number;
+  events: {
+    sequence: number;
+    sim_time_min: number;
+    event_type: string;
+    activity_id: string;
+    resource_id: string | null;
+  }[];
+  delays_min: Record<string, number>;
+  note: string;
+}
+export interface Experiment {
+  id: string;
+  status: "PENDING" | "RUNNING" | "DONE" | "FAILED";
+  seed: number;
+  result: SimulationResult | null;
+  error: string | null;
+}
+export interface CompilationIssue {
+  field_path: string;
+  code: string;
+  message: string;
+}
+export interface Assumption {
+  field_path: string;
+  value: unknown;
+  rationale: string;
+}
+export interface Compilation {
+  ir: EventModel;
+  model_hash: string;
+  needs_review: {
+    field_path: string;
+    value: unknown;
+    status: string;
+    rationale: string | null;
+  }[];
+  warnings: CompilationIssue[];
+}
