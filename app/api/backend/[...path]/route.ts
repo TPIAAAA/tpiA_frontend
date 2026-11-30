@@ -1,6 +1,7 @@
 import {
   backendBase,
   errorResponse,
+  requestUpstream,
   upstreamSignal,
 } from "../../../../lib/server-api";
 
@@ -28,6 +29,7 @@ async function proxy(
     return errorResponse("找不到這項服務。", 404);
   let body: FormData | string | undefined;
   const headers = new Headers();
+  const signal = upstreamSignal(request.signal);
   try {
     if (request.method === "POST") {
       if (Number(request.headers.get("content-length")) > MAX_FILE + 64 * 1024)
@@ -48,34 +50,26 @@ async function proxy(
         headers.set("Content-Type", "application/json");
       }
     }
-    const response = await fetch(`${backendBase()}/api/v1/${endpoint}`, {
-      method: request.method,
-      body,
-      headers,
-      signal: upstreamSignal(request.signal),
-      cache: "no-store",
-    });
-    const content = await response.text();
+    const response = await requestUpstream(
+      `${backendBase()}/api/v1/${endpoint}`,
+      { method: request.method, body, headers, signal },
+    );
     if (response.status === 404 && endpoint.startsWith("documents/")) {
       return errorResponse(
         "後端尚未提供企劃辨識服務，請確認已啟動包含 Annie 分支文件 API 的後端版本。",
         503,
       );
     }
-    return new Response(content, {
+    return new Response(response.text, {
       status: response.status,
       headers: {
-        "Content-Type":
-          response.headers.get("content-type") || "application/json",
+        "Content-Type": response.contentType || "application/json",
         "Cache-Control": "no-store",
       },
     });
-  } catch (error) {
+  } catch {
     if (request.signal.aborted) return errorResponse("已取消這次處理。", 499);
-    if (
-      error instanceof Error &&
-      (error.name === "TimeoutError" || error.name === "AbortError")
-    )
+    if (signal.aborted)
       return errorResponse("服務回應逾時，請稍後重試。", 504);
     return errorResponse("無法連線到活動分析後端，請確認服務已啟動。", 503);
   }
