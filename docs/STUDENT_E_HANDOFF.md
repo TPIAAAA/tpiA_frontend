@@ -6,7 +6,7 @@
 |---|---|---|
 | 資料與實驗 UI | 文件上傳、知識庫、AI 建議、缺值確認、Experiment 輪詢與時程重播 | 持久化、完整 Model Builder、版本及報告；A–D 未提供的 HTTP API 需協作 |
 | API Client | 同源 Next.js proxy，Gateway 模式、專用金鑰與 Demo／Experiment 端到端驗收 | 文件 API 需後端整合後重驗 |
-| MySQL migration | 後端 SQLAlchemy 建表與資料庫測試 | 目前使用 `create_all()`，未建立 Alembic migration 流程 |
+| MySQL migration | 後端 `Lele` 分支已改用 Alembic：baseline `0001`、Compose `migrate` 服務、舊資料庫自動接管，SQLite／MySQL 8.4 測試通過（見後端 `docs/MIGRATIONS.md`） | 尚未部署到本機運行中的後端；正式環境升級前的備份流程 |
 | Celery operations | 後端已有建立、執行與查詢 Experiment | Worker 運作檢查、失敗任務處理、重試、佇列及維運紀錄 |
 | digiRunner 註冊與治理 | 六條代理已註冊啟用，專用群組／金鑰、401 與啟停驗收通過 | 配額／限流、跨層追蹤、AI Gateway 與 G1–G7 需求對照 |
 | 部署與監控 | 前後端各有 Docker Compose 與 CI | 部署環境設定、健康監測、備份還原、告警與正式環境驗收 |
