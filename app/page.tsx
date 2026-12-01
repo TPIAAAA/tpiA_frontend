@@ -32,7 +32,7 @@ import type {
 
 type Phase =
   "idle" | "knowledge" | "insights" | "compile" | "pending" | "running";
-type Page = "overview" | "flow" | "risks" | "event";
+type Page = "overview" | "flow" | "risks" | "event" | "delays";
 const phaseLabels: Record<Phase, string> = {
   idle: "",
   knowledge: "AI 正在閱讀企劃，整理時間、場地與人員",
@@ -67,7 +67,7 @@ function RiskCard({ risk }: { risk: AIRisk }) {
   return (
     <article className="risk-card">
       <div className="risk-heading">
-        <h3>{risk.title}</h3>
+        <h4>{risk.title}</h4>
         <span className="tag warm">{delayText(risk)}</span>
       </div>
       <p>
@@ -123,12 +123,16 @@ export default function Home() {
   const [simulationError, setSimulationError] = useState("");
   const [page, setPage] = useState<Page>("overview");
   const [selected, setSelected] = useState(0);
-  const [minute, setMinute] = useState(0);
+  const [returnPage, setReturnPage] = useState<Page>("flow");
+  const [step, setStep] = useState(0);
+  const [flowDone, setFlowDone] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(15);
+  const [runToken, setRunToken] = useState(0);
+  const [speed, setSpeed] = useState(6);
   const [simulated, setSimulated] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const detailHeading = useRef<HTMLHeadingElement | null>(null);
+  const tabsRef = useRef<HTMLElement | null>(null);
   const busy = phase !== "idle";
   const kb = knowledge?.knowledge_base;
   const result = experiment?.status === "DONE" ? experiment.result : null;
@@ -136,21 +140,57 @@ export default function Home() {
     kb?.timeline.map((event) =>
       eventTiming(event, kb, compilation, result, simulated),
     ) || [];
-  const firstMinute = kb ? timelineOrigin(kb) : 0;
-  const lastMinute = Math.max(
-    firstMinute,
-    ...times.flatMap((event) => [event.end ?? event.start ?? firstMinute]),
+  // Events in the order they happen; events without a start time go last.
+  const order = [
+    ...times
+      .map((time, index) => ({ ...time, index }))
+      .filter((event) => event.start !== null)
+      .sort((a, b) => (a.start ?? 0) - (b.start ?? 0))
+      .map((event) => event.index),
+    ...times.flatMap((time, index) => (time.start === null ? [index] : [])),
+  ];
+  const stepIndex = order[Math.min(step, order.length - 1)] ?? 0;
+  const insightFor = (index: number) =>
+    analysis?.events.find((event) => event.timeline_index === index);
+  const timeLabel = (index: number) => {
+    const event = kb?.timeline[index];
+    const time = times[index];
+    if (simulated && time?.matched && time.start !== null)
+      return `${clock(time.start)}${time.end !== null ? `–${clock(time.end)}` : ""}`;
+    if (!event?.start) return "時間待補";
+    return `${event.start}${event.end ? `–${event.end}` : ""}`;
+  };
+  const activityIds = new Map(
+    (kb?.timeline || []).map((event, index) => [
+      matchedActivity(event, compilation)?.id,
+      index,
+    ]),
   );
-  const timedEvents = times
-    .map((time, index) => ({ ...time, index }))
-    .filter((event) => event.start !== null)
-    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
-  const current =
-    [...timedEvents]
-      .reverse()
-      .find((event) => (event.start ?? Infinity) <= minute)?.index ??
-    timedEvents[0]?.index ??
-    0;
+  const origin = kb ? timelineOrigin(kb) : 0;
+  const delayRows =
+    result && compilation
+      ? compilation.ir.activities
+          .map((activity) => {
+            const started = result.events.find(
+              (item) =>
+                item.activity_id === activity.id &&
+                item.event_type === "ACTIVITY_STARTED",
+            );
+            return {
+              activity,
+              index: activityIds.get(activity.id),
+              delay: result.delays_min[activity.id] ?? 0,
+              planned: origin + activity.planned_start_min,
+              started: started ? origin + started.sim_time_min : null,
+            };
+          })
+          .sort((a, b) => b.delay - a.delay)
+      : [];
+  const maxDelay = Math.max(0, ...delayRows.map((row) => row.delay));
+  const activityName = (id: string) => {
+    const index = activityIds.get(id);
+    return index === undefined ? id : kb?.timeline[index]?.activity || id;
+  };
   const selectedEvent = kb?.timeline[selected];
   const insight = analysis?.events.find(
     (event) => event.timeline_index === selected,
@@ -169,19 +209,14 @@ export default function Home() {
   }, [page, selected]);
   useEffect(() => {
     if (!playing) return;
-    const timer = setInterval(
-      () =>
-        setMinute((previous) => {
-          return Math.min(previous + speed, lastMinute);
-        }),
-      500,
-    );
-    return () => clearInterval(timer);
-  }, [playing, speed, lastMinute]);
-
-  useEffect(() => {
-    if (playing && minute >= lastMinute) setPlaying(false);
-  }, [playing, minute, lastMinute]);
+    const timer = setTimeout(() => {
+      if (step >= order.length - 1) {
+        setPlaying(false);
+        setFlowDone(true);
+      } else setStep(step + 1);
+    }, speed * 1000);
+    return () => clearTimeout(timer);
+  }, [playing, step, speed, order.length, runToken]);
 
   function startOperation() {
     controller.current?.abort();
@@ -191,8 +226,24 @@ export default function Home() {
     return next;
   }
   function openEvent(index: number) {
+    if (page !== "event") setReturnPage(page);
     setSelected(index);
     setPage("event");
+  }
+  function play(from = step) {
+    setStep(from);
+    setFlowDone(false);
+    setRunToken((token) => token + 1);
+    setPlaying(true);
+  }
+  function goToStep(next: number) {
+    setPlaying(false);
+    setFlowDone(false);
+    setStep(Math.max(0, Math.min(next, order.length - 1)));
+  }
+  function showDelays() {
+    setPage("delays");
+    tabsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   function reportError(problem: unknown) {
     return problem instanceof Error
@@ -274,7 +325,8 @@ export default function Home() {
       if (!data.knowledge_base || !Array.isArray(data.knowledge_base.timeline))
         throw new Error("後端沒有回傳活動流程，請確認企劃包含時程。");
       setKnowledge(data);
-      setMinute(timelineOrigin(data.knowledge_base));
+      setStep(0);
+      setFlowDone(false);
       setPhase("insights");
       try {
         setAnalysis(await analyzeKnowledge(data, operation.signal));
@@ -510,7 +562,7 @@ export default function Home() {
                 </button>
               </div>
             )}
-            <nav className="tabs" aria-label="活動頁面">
+            <nav className="tabs" aria-label="活動頁面" ref={tabsRef}>
               {(
                 [
                   ["overview", "活動總整理"],
@@ -523,7 +575,10 @@ export default function Home() {
                   aria-pressed={
                     page === name || (page === "event" && name === "flow")
                   }
-                  onClick={() => setPage(name)}
+                  onClick={() => {
+                    setPage(name);
+                    if (name === "flow" && page !== "flow" && order.length) play(0);
+                  }}
                 >
                   {title}
                 </button>
@@ -694,47 +749,71 @@ export default function Home() {
                 <section className="panel player">
                   <div className="section-heading">
                     <div>
-                      <h3>跟著時間，看看活動如何進行</h3>
+                      <h3>跟著時間，一個一個看事件</h3>
                       <p className="muted">
                         {simulated
-                          ? "依已完成模擬的開始與結束事件重播；無法配對者會標示。"
-                          : "依企劃原訂流程預覽。"}
+                          ? "依後端模擬的時間排序；無法配對者顯示原訂時間。"
+                          : "依企劃原訂流程排序。播放完畢後會整理整天的事件。"}
                       </p>
                     </div>
-                    <strong className="clock">{clock(minute)}</strong>
+                    <strong className="step-count">
+                      {flowDone
+                        ? "整天總整理"
+                        : `第 ${Math.min(step + 1, order.length)} ／ ${order.length} 個事件`}
+                    </strong>
                   </div>
+                  <ol className="step-dots" aria-label="事件進度">
+                    {order.map((index, position) => (
+                      <li key={index}>
+                        <button
+                          aria-label={`跳到第 ${position + 1} 個事件：${kb.timeline[index]?.activity}`}
+                          aria-current={!flowDone && position === step ? "step" : undefined}
+                          className={flowDone || position < step ? "seen" : ""}
+                          onClick={() => goToStep(position)}
+                        />
+                      </li>
+                    ))}
+                  </ol>
                   <div className="controls">
                     <button
                       className="primary"
-                      disabled={
-                        !timedEvents.length || lastMinute <= firstMinute
+                      disabled={!order.length}
+                      onClick={() =>
+                        playing ? setPlaying(false) : play(flowDone ? 0 : step)
                       }
-                      onClick={() => {
-                        if (minute >= lastMinute) setMinute(firstMinute);
-                        setPlaying(!playing);
-                      }}
                     >
-                      {playing ? "暫停流程" : "播放活動流程"}
+                      {playing ? "暫停" : flowDone ? "重新播放" : "播放"}
                     </button>
                     <button
+                      disabled={flowDone || step === 0}
+                      onClick={() => goToStep(step - 1)}
+                    >
+                      上一個
+                    </button>
+                    <button
+                      disabled={flowDone || step >= order.length - 1}
+                      onClick={() => goToStep(step + 1)}
+                    >
+                      下一個
+                    </button>
+                    <button
+                      disabled={flowDone || !order.length}
                       onClick={() => {
                         setPlaying(false);
-                        setMinute(firstMinute);
+                        setFlowDone(true);
                       }}
                     >
-                      回到開始
+                      直接看整天整理
                     </button>
                     <label>
-                      播放速度
+                      每個事件停留
                       <select
                         value={speed}
-                        onChange={(event) =>
-                          setSpeed(Number(event.target.value))
-                        }
+                        onChange={(event) => setSpeed(Number(event.target.value))}
                       >
-                        <option value={5}>每秒 10 分鐘</option>
-                        <option value={15}>每秒 30 分鐘</option>
-                        <option value={30}>每秒 60 分鐘</option>
+                        <option value={4}>4 秒</option>
+                        <option value={6}>6 秒</option>
+                        <option value={10}>10 秒</option>
                       </select>
                     </label>
                     {result && (
@@ -743,9 +822,8 @@ export default function Home() {
                         <select
                           value={simulated ? "simulation" : "plan"}
                           onChange={(event) => {
-                            setPlaying(false);
                             setSimulated(event.target.value === "simulation");
-                            setMinute(firstMinute);
+                            goToStep(0);
                           }}
                         >
                           <option value="plan">企劃原訂時程</option>
@@ -754,98 +832,147 @@ export default function Home() {
                       </label>
                     )}
                   </div>
-                  <label className="time-range">
-                    <span>{clock(firstMinute)}</span>
-                    <span>{clock(lastMinute)}</span>
-                    <input
-                      aria-label="活動時間"
-                      type="range"
-                      min={firstMinute}
-                      max={lastMinute}
-                      value={Math.min(minute, lastMinute)}
-                      disabled={lastMinute <= firstMinute}
-                      onChange={(event) => {
-                        setPlaying(false);
-                        setMinute(Number(event.target.value));
-                      }}
-                    />
-                  </label>
                 </section>
-                <div className="flow-layout section-space">
-                  <section className="panel">
-                    <h3>整天會有哪些事件？</h3>
-                    <div className="event-list">
-                      {kb.timeline.map((event, index) => (
-                        <article
-                          key={index}
-                          className={`event-row ${current === index ? "current" : ""}`}
+                {!order.length ? (
+                  <p className="panel section-space">企劃中沒有可播放的流程。</p>
+                ) : !flowDone ? (
+                  (() => {
+                    const event = kb.timeline[stepIndex];
+                    const info = insightFor(stepIndex);
+                    return (
+                      <article
+                        className="panel stage section-space"
+                        key={`stage-${stepIndex}`}
+                        aria-live="polite"
+                      >
+                        <div className="stage-progress" aria-hidden="true">
+                          <span
+                            key={`${step}-${runToken}`}
+                            style={{
+                              animationDuration: `${speed}s`,
+                              animationPlayState: playing ? "running" : "paused",
+                            }}
+                            className={playing ? "" : "idle"}
+                          />
+                        </div>
+                        <time className="event-time-lg">{timeLabel(stepIndex)}</time>
+                        <h3 className="event-name-lg">{event.activity}</h3>
+                        <p className="muted">
+                          場地 · {event.venue || event.location_detail || "待確認"}
+                          {"　"}負責 · {event.responsible || "待確認"}
+                        </p>
+                        <p className="stage-description">
+                          {info?.description ||
+                            (analysis
+                              ? "AI 沒有整理這一段的內容。"
+                              : "AI 分析完成後顯示這一段的內容。")}
+                        </p>
+                        <h4 className="stage-subhead">
+                          可能風險與應對
+                          {info ? `（${info.risks.length} 項）` : ""}
+                        </h4>
+                        {info?.risks.length ? (
+                          <ul className="stage-risks">
+                            {info.risks.map((risk, riskIndex) => (
+                              <li
+                                key={riskIndex}
+                                style={{ animationDelay: `${0.35 + riskIndex * 0.3}s` }}
+                              >
+                                <div className="risk-heading">
+                                  <strong>{risk.title}</strong>
+                                  <span className="tag warm">{delayText(risk)}</span>
+                                </div>
+                                <p>
+                                  <span>可能發生</span>
+                                  {risk.trigger}
+                                </p>
+                                <p className="stage-response">
+                                  <span>應對</span>
+                                  {risk.mitigation}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="muted">
+                            {analysis
+                              ? "AI 未列出這個事件的風險。"
+                              : "AI 風險分析尚未完成。"}
+                          </p>
+                        )}
+                        <button
+                          className="stage-detail"
+                          onClick={() => {
+                            setPlaying(false);
+                            openEvent(stepIndex);
+                          }}
                         >
-                          <time>
-                            {event.start || "待補"}
-                            <small>
-                              {event.end ? `– ${event.end}` : "結束待補"}
-                            </small>
-                          </time>
-                          <div>
-                            <button onClick={() => openEvent(index)}>
-                              {event.activity}
-                            </button>
-                            <p>
-                              {event.venue ||
-                                event.location_detail ||
-                                "場地待確認"}
-                            </p>
-                            <small>
-                              {simulated && !times[index].matched
-                                ? "尚無對應模擬紀錄，顯示原訂時間"
-                                : `${current === index ? "目前進行 · " : ""}${simulated && times[index].start !== null ? `模擬 ${clock(times[index].start!)}` : ""}`}
-                            </small>
-                          </div>
-                          <button
-                            className="text-button"
-                            onClick={() => openEvent(index)}
-                          >
-                            詳情
-                          </button>
-                        </article>
-                      ))}
+                          查看事件詳情
+                        </button>
+                      </article>
+                    );
+                  })()
+                ) : (
+                  <section className="panel day-summary section-space">
+                    <div className="section-heading">
+                      <div>
+                        <h3>整天事件總整理</h3>
+                        <p className="muted">
+                          共 {order.length} 個事件
+                          {analysis ? `、${allRisks.length} 項 AI 風險提醒` : ""}。
+                          點「事件詳情」查看資源、延誤與完整風險。
+                        </p>
+                      </div>
                     </div>
+                    <ol className="day-list">
+                      {order.map((index) => {
+                        const event = kb.timeline[index];
+                        const info = insightFor(index);
+                        const activity = matchedActivity(event, compilation);
+                        const delay =
+                          result && activity ? result.delays_min[activity.id] : undefined;
+                        return (
+                          <li key={index}>
+                            <time className="event-time-lg">{timeLabel(index)}</time>
+                            <div className="day-item">
+                              <h4 className="event-name-lg">{event.activity}</h4>
+                              <p className="muted">
+                                {event.venue || event.location_detail || "場地待確認"}
+                              </p>
+                              <div className="day-tags">
+                                <span className="tag warm">
+                                  {info ? `${info.risks.length} 項風險` : "風險待分析"}
+                                </span>
+                                {delay !== undefined && (
+                                  <span className="tag">
+                                    {delay > 0
+                                      ? `模擬延誤 ${number(delay)} 分鐘`
+                                      : "模擬準時開始"}
+                                  </span>
+                                )}
+                              </div>
+                              {info?.risks[0] && (
+                                <p className="day-risk">
+                                  最需注意：{info.risks[0].title}
+                                </p>
+                              )}
+                            </div>
+                            <button onClick={() => openEvent(index)}>事件詳情</button>
+                          </li>
+                        );
+                      })}
+                    </ol>
                   </section>
-                  <aside className="panel current-event">
-                    <span className="tag">目前進行到</span>
-                    <h3>{kb.timeline[current]?.activity || "流程尚待整理"}</h3>
-                    <p className="muted">
-                      {kb.timeline[current]?.start || "時間待確認"} ·{" "}
-                      {kb.timeline[current]?.venue || "場地待確認"}
-                    </p>
-                    <p>
-                      {analysis?.events.find(
-                        (event) => event.timeline_index === current,
-                      )?.description || "選擇事件，查看企劃中的人員與安排。"}
-                    </p>
-                    <h4>這一段先注意</h4>
-                    <p>
-                      {analysis?.events.find(
-                        (event) => event.timeline_index === current,
-                      )?.risks[0]?.title || "AI 風險分析尚未完成。"}
-                    </p>
-                    <button
-                      className="primary"
-                      onClick={() => openEvent(current)}
-                    >
-                      查看這個事件
-                    </button>
-                  </aside>
-                </div>
+                )}
               </>
             )}
             {page === "risks" && (
               <section>
                 <div className="section-heading">
                   <div>
-                    <h3>全活動風險與應對總整理</h3>
+                    <h3>各事件的風險與應對</h3>
                     <p className="muted">
-                      AI
+                      依活動時間排序，同一個事件的風險放在一起。AI
                       延誤區間是指定狀況下的估算，不能直接加總為全活動總延誤。
                     </p>
                   </div>
@@ -860,29 +987,123 @@ export default function Home() {
                   </div>
                 ) : (
                   <div className="risk-list">
-                    {allRisks.map(({ risk, index }, riskIndex) => (
-                      <div className="panel" key={riskIndex}>
-                        <button
-                          className="event-reference"
-                          onClick={() => openEvent(index)}
-                        >
-                          {kb.timeline[index]?.start} ·{" "}
-                          {kb.timeline[index]?.activity}
-                        </button>
-                        <RiskCard risk={risk} />
-                      </div>
-                    ))}
+                    {order.map((index) => {
+                      const info = insightFor(index);
+                      const event = kb.timeline[index];
+                      return (
+                        <section className="panel risk-group" key={index}>
+                          <header className="risk-group-head">
+                            <div>
+                              <time className="event-time-lg">{timeLabel(index)}</time>
+                              <h3 className="event-name-lg">{event.activity}</h3>
+                              <p className="muted">
+                                {event.venue || event.location_detail || "場地待確認"} ·{" "}
+                                {info ? `${info.risks.length} 項風險` : "尚無分析"}
+                              </p>
+                            </div>
+                            <button onClick={() => openEvent(index)}>事件詳情</button>
+                          </header>
+                          {info?.risks.length ? (
+                            info.risks.map((risk, riskIndex) => (
+                              <RiskCard key={riskIndex} risk={risk} />
+                            ))
+                          ) : (
+                            <p className="muted">AI 未列出這個事件的風險。</p>
+                          )}
+                        </section>
+                      );
+                    })}
                   </div>
                 )}
+              </section>
+            )}
+            {page === "delays" && result && (
+              <section>
+                <button className="text-button back" onClick={() => setPage("flow")}>
+                  返回活動流程
+                </button>
+                <div className="section-heading">
+                  <div>
+                    <h3>延誤詳情</h3>
+                    <p className="muted">
+                      延誤＝模擬開始時間減去原訂開始時間，由後端依活動先後順序與場地容量計算；與 AI 風險的延誤估算不同。
+                    </p>
+                  </div>
+                  <span className="tag">後端模擬</span>
+                </div>
+                <div className="delay-hero panel">
+                  <span>最大開始延誤</span>
+                  <strong>{number(maxDelay)} 分鐘</strong>
+                  <p className="muted">
+                    {maxDelay > 0
+                      ? `發生在「${activityName(delayRows[0].activity.id)}」。`
+                      : "所有事件都依原訂時間開始。"}
+                    {" "}共 {delayRows.filter((row) => row.delay > 0).length} ／{" "}
+                    {delayRows.length} 個事件延後開始。
+                  </p>
+                </div>
+                <ol className="delay-list panel section-space">
+                  {delayRows.map((row) => {
+                    const resource = compilation?.ir.resources.find(
+                      (item) => item.id === row.activity.resource_id,
+                    );
+                    return (
+                      <li key={row.activity.id} className={row.delay > 0 ? "late" : ""}>
+                        <div className="delay-name">
+                          <strong className="event-name-md">
+                            {activityName(row.activity.id)}
+                          </strong>
+                          <small>
+                            原訂 {clock(row.planned)} →{" "}
+                            {row.started !== null ? `模擬 ${clock(row.started)}` : "模擬未開始"}
+                            {" "}· 長度 {number(row.activity.duration_min)} 分鐘
+                          </small>
+                        </div>
+                        <div className="delay-bar" title={`${number(row.delay)} 分鐘`}>
+                          <i aria-hidden="true">
+                            <span
+                              style={{
+                                width: `${maxDelay ? (row.delay / maxDelay) * 100 : 0}%`,
+                              }}
+                            />
+                          </i>
+                          <b>{row.delay > 0 ? `${number(row.delay)} 分鐘` : "準時"}</b>
+                        </div>
+                        <p className="delay-cause">
+                          {resource && `使用場地 ${resource.id}（同時可進行 ${resource.capacity} 項）`}
+                          {resource && row.activity.depends_on.length ? "；" : ""}
+                          {row.activity.depends_on.length
+                            ? `需等「${row.activity.depends_on.map(activityName).join("」「")}」完成`
+                            : ""}
+                          {!resource && !row.activity.depends_on.length && "沒有共用場地或前置活動"}
+                        </p>
+                        {row.index !== undefined && (
+                          <button
+                            className="text-button"
+                            onClick={() => openEvent(row.index!)}
+                          >
+                            事件詳情
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
               </section>
             )}
             {page === "event" && selectedEvent && (
               <>
                 <button
                   className="text-button back"
-                  onClick={() => setPage("flow")}
+                  onClick={() => setPage(returnPage)}
                 >
-                  返回活動流程
+                  {returnPage === "risks"
+                    ? "返回風險與應對"
+                    : returnPage === "delays"
+                      ? "返回延誤詳情"
+                      : returnPage === "overview"
+                        ? "返回活動總整理"
+                        : "返回活動流程"}
                 </button>
                 <div className="event-heading">
                   <div>
@@ -1106,6 +1327,11 @@ export default function Home() {
                       {number(Math.max(0, ...Object.values(result.delays_min)))}{" "}
                       分鐘
                     </strong>
+                    {compilation && (
+                      <button className="delay-link" onClick={showDelays}>
+                        查看延誤詳情
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
