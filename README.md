@@ -38,6 +38,8 @@ AI 模型初次啟動與分析可能需要數分鐘。分析失敗可單獨重�
 
 ## 串接範圍
 
+學生 E 另負責平台與 Gateway。分工查核見 [`docs/STUDENT_E_HANDOFF.md`](docs/STUDENT_E_HANDOFF.md)，digiRunner 設定、路由與實測狀態見 [`docs/GATEWAY_INTEGRATION.md`](docs/GATEWAY_INTEGRATION.md)。本機 3000 已透過專用 X-Api-Key 串接 digiRunner，Health／Demo／非同步 Experiment 的端到端驗收已通過；文件 API 與 AI Gateway 仍待整合。
+
 - `POST /api/backend/documents/knowledge` 代理後端 `POST /api/v1/documents/knowledge`。
 - `POST /api/insights` 是此 repository 新增的伺服器端 AI 分類與逐事件風險分析入口。
 - `POST /api/backend/documents/compile` 代理後端編譯端點，接受使用者確認的 `assumptions`。
@@ -62,6 +64,7 @@ Docker 的環境變數在執行時讀取，不會把金鑰編譯到瀏覽器。�
 
 ```bash
 npm ci
+npm test
 npm run build
 ```
 

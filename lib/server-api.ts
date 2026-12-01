@@ -1,13 +1,10 @@
 import "server-only";
 import http from "node:http";
 import https from "node:https";
+import { resolveUpstreamConfig } from "./upstream-config";
 
-export function backendBase() {
-  const value =
-    process.env.BACKEND_API_URL ||
-    process.env.NEXT_PUBLIC_API_BASE_URL ||
-    "http://localhost:8000";
-  return value.replace(/\/$/, "");
+export function backendConfig() {
+  return resolveUpstreamConfig(process.env);
 }
 export function upstreamSignal(signal: AbortSignal) {
   return AbortSignal.any([signal, AbortSignal.timeout(1_200_000)]);

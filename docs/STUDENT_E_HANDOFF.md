@@ -1,0 +1,18 @@
+# 學生 E 分工與交付界線
+
+依後端 `docs/TEAM_HANDOFF.md`，E 是 Frontend / Platform，跨前後端兩個 repo，範圍包括：
+
+| 工作 | 目前可確認的內容 | 缺口 |
+|---|---|---|
+| 資料與實驗 UI | 文件上傳、知識庫、AI 建議、缺值確認、Experiment 輪詢與時程重播 | 持久化、完整 Model Builder、版本及報告；A–D 未提供的 HTTP API 需協作 |
+| API Client | 同源 Next.js proxy，Gateway 模式、專用金鑰與 Demo／Experiment 端到端驗收 | 文件 API 需後端整合後重驗 |
+| MySQL migration | 後端 SQLAlchemy 建表與資料庫測試 | 目前使用 `create_all()`，未建立 Alembic migration 流程 |
+| Celery operations | 後端已有建立、執行與查詢 Experiment | Worker 運作檢查、失敗任務處理、重試、佇列及維運紀錄 |
+| digiRunner 註冊與治理 | 六條代理已註冊啟用，專用群組／金鑰、401 與啟停驗收通過 | 配額／限流、跨層追蹤、AI Gateway 與 G1–G7 需求對照 |
+| 部署與監控 | 前後端各有 Docker Compose 與 CI | 部署環境設定、健康監測、備份還原、告警與正式環境驗收 |
+
+這份清單是本機程式與文件的查核，沒有將整個 E 工作標為完成。後端 README 提及 G1–G7，但 repo 內未找到七項原始需求的完整定義；必須取得原始規格後逐項對照，不能自行編造 G1–G7 編號與內容。
+
+前端 `/api/insights` 目前是 Next.js 伺服器直接呼叫 Modal 的 AI 建議服務，不是 D 組 RiskAnalyzer 的 HTTP API，也不是 digiRunner AI Gateway。A–D 的演算法應維持各組責任與共同資料契約。
+
+第一個 Sprint 對 E 的明確要求是：Model／Experiment API 串到 UI，並完成 digiRunner Proxy API 的**真實驗證**。操作與目前證據見 [GATEWAY_INTEGRATION.md](GATEWAY_INTEGRATION.md)。

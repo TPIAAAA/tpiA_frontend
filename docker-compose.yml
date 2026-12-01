@@ -3,6 +3,10 @@ services:
   web:
     build: .
     environment:
+      API_TRANSPORT: ${API_TRANSPORT:-direct}
+      DIGIRUNNER_BASE_URL: ${DIGIRUNNER_BASE_URL:-}
+      DIGIRUNNER_AUTH_HEADER: ${DIGIRUNNER_AUTH_HEADER:-Authorization}
+      DIGIRUNNER_AUTH_VALUE: ${DIGIRUNNER_AUTH_VALUE:-}
       BACKEND_API_URL: ${BACKEND_API_URL:-}
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://host.docker.internal:8000}
       LLM_BASE_URL: ${LLM_BASE_URL:-}

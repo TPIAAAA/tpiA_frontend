@@ -6,6 +6,8 @@
 
 所有瀏覽器請求先送同源 Next.js 伺服器。伺服器使用 `BACKEND_API_URL` 連到 FastAPI，因此瀏覽器不需要直接存取 Docker 網路，LLM 金鑰亦不會傳入瀏覽器。
 
+上句是 `API_TRANSPORT=direct` 的行為。`digirunner` 模式改用 `DIGIRUNNER_BASE_URL` 及伺服器端專用授權標頭；缺少設定時拒絕請求，不退回直連。兩種模式保留相同的 `/api/v1` 契約。實際代理路徑與驗收狀態見 [GATEWAY_INTEGRATION.md](GATEWAY_INTEGRATION.md)。
+
 ## 辨識企劃
 
 `POST /api/v1/documents/knowledge` 使用 multipart `file`。回傳 `source`、`markdown` 與 `knowledge_base`。知識庫保留 `confirmed / inferred / missing / unverified`，前端對後兩者顯示待確認，推算值保留標記。
