@@ -10,6 +10,33 @@ export function field(items: Item[], ...labels: string[]) {
     labels.some((label) => item.label.toLowerCase() === label.toLowerCase()),
   );
 }
+// The plan often gives head counts only as roles (e.g. "8小組(每組4人)" -> 32
+// participants), not as the "Expected Participants" field. Fall back to the
+// checked participant roles, which are also what the simulation uses.
+export function participantCount(kb: KnowledgeBase): Item | undefined {
+  const stated = field(kb.overview, "Expected Participants", "預計參加人數");
+  if (
+    stated?.value &&
+    (stated.status === "confirmed" || stated.status === "inferred")
+  )
+    return stated;
+  const roles = (kb.roles ?? []).filter(
+    (role) =>
+      role.kind === "participant" &&
+      (role.status === "confirmed" || role.status === "inferred"),
+  );
+  if (!roles.length) return stated;
+  return {
+    label: "Expected Participants",
+    value: `${roles.reduce((sum, role) => sum + role.count, 0)} 人`,
+    status: roles.every((role) => role.status === "confirmed")
+      ? "confirmed"
+      : "inferred",
+    pages: [...new Set(roles.flatMap((role) => role.pages))],
+    quote: roles[0].quote,
+    note: roles.map((role) => role.note).filter(Boolean).join("；") || null,
+  };
+}
 export function fact(item?: Item) {
   return item?.value &&
     item.status !== "missing" &&

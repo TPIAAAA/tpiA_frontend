@@ -16,6 +16,7 @@ import {
   eventTiming,
   fact,
   field,
+  participantCount,
   issueTitle,
   matchedActivity,
   timelineOrigin,
@@ -574,13 +575,7 @@ export default function Home() {
               <div>
                 <span>參加人數</span>
                 <strong>
-                  <Fact
-                    item={field(
-                      kb.overview,
-                      "Expected Participants",
-                      "預計參加人數",
-                    )}
-                  />
+                  <Fact item={participantCount(kb)} />
                 </strong>
                 <small>以企劃的對象與人數為準</small>
               </div>
