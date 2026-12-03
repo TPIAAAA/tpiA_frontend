@@ -276,6 +276,10 @@ export default function Home() {
     ) || [];
 
   useEffect(() => () => controller.current?.abort(), []);
+  // Start the LLM GPU now so it is ready by the time a plan is uploaded.
+  useEffect(() => {
+    void fetch("/api/warmup", { method: "POST" }).catch(() => {});
+  }, []);
   useEffect(() => {
     if (retryAt === null) return;
     const tick = () => {
