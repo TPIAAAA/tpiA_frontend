@@ -14,6 +14,8 @@ const upstream = createServer(async (req, res) => {
   res.setHeader("Content-Type", "application/json");
   if (req.url.endsWith("/experiments/denied")) {
     res.writeHead(403).end(JSON.stringify({ detail: "Denied" }));
+  } else if (req.url.endsWith("/documents/knowledge")) {
+    res.writeHead(429, { "Retry-After": "3600" }).end(JSON.stringify({ detail: "請求太頻繁：每小時最多 10 次，請 3600 秒後再試" }));
   } else if (req.url.endsWith("/documents/compile")) {
     res.writeHead(422).end(JSON.stringify({ detail: { issues: [{ field_path: "resources.room.capacity" }] } }));
   } else {
@@ -76,6 +78,14 @@ test("multipart uploads retain the file and assumptions; 422 details survive", a
   assert.match(requests.at(-1).headers["content-type"], /^multipart\/form-data; boundary=/);
   assert.match(requests.at(-1).body, /synthetic-camp-plan/);
   assert.match(requests.at(-1).body, /name="assumptions"/);
+});
+test("knowledge rate limits keep 429 and the Retry-After header", async () => {
+  const form = new FormData();
+  form.set("file", new File(["synthetic-camp-plan"], "sample.md", { type: "text/markdown" }));
+  const response = await fetch("http://127.0.0.1:3102/api/backend/documents/knowledge", { method: "POST", body: form });
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "3600");
+  assert.match((await response.json()).detail, /3600 秒/);
 });
 test("Gateway denies stay 403 without exposing the service credential", async () => {
   const response = await fetch("http://127.0.0.1:3102/api/backend/experiments/denied");

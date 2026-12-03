@@ -30,7 +30,12 @@ export async function requestUpstream(
   const headers: http.OutgoingHttpHeaders = Object.fromEntries(encoded.headers);
   if (init.body !== undefined) headers["content-length"] = body.length;
   const client = url.startsWith("https:") ? https : http;
-  return new Promise<{ status: number; contentType?: string; text: string }>(
+  return new Promise<{
+    status: number;
+    contentType?: string;
+    retryAfter?: string;
+    text: string;
+  }>(
     (resolve, reject) => {
       const request = client.request(
         url,
@@ -43,6 +48,7 @@ export async function requestUpstream(
             resolve({
               status: response.statusCode ?? 502,
               contentType: response.headers["content-type"],
+              retryAfter: headerValue(response.headers["retry-after"]),
               text: Buffer.concat(chunks).toString("utf8"),
             }),
           );
@@ -52,6 +58,9 @@ export async function requestUpstream(
       request.end(body);
     },
   );
+}
+function headerValue(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
 }
 export function errorResponse(message: string, status = 502) {
   return Response.json({ detail: message }, { status });

@@ -7,6 +7,7 @@ import {
   compileKnowledge,
   createExperiment,
   getExperiment,
+  waitText,
 } from "../lib/api";
 import {
   assumptionValue,
@@ -26,8 +27,10 @@ import type {
   Compilation,
   CompilationIssue,
   Experiment,
+  AgentKind,
   Item,
   KnowledgeResponse,
+  SourceStatus,
 } from "../lib/types";
 
 type Phase =
@@ -50,19 +53,31 @@ function delayText(risk: AIRisk) {
       ? `可能延誤 ${number(risk.delay_min)} 分鐘`
       : `可能延誤 ${number(risk.delay_min)}–${number(risk.delay_max)} 分鐘`;
 }
+function SourceLabel({ status }: { status?: SourceStatus }) {
+  if (status === "inferred")
+    return <small className="source-label">文件推算</small>;
+  if (status === "unverified")
+    return <small className="source-label">原文待查證</small>;
+  return null;
+}
 function Fact({ item }: { item?: Item }) {
   return (
     <>
       {fact(item)}
       {item?.value && item.status === "inferred" && (
-        <small className="source-label">文件推算</small>
+        <SourceLabel status="inferred" />
       )}
-      {item?.status === "unverified" && (
-        <small className="source-label">原文待查證</small>
-      )}
+      {item?.status === "unverified" && <SourceLabel status="unverified" />}
     </>
   );
 }
+const agentKindLabels: Record<AgentKind, string> = {
+  participant: "參加者",
+  staff: "工作人員",
+  speaker: "講者",
+  security: "保全",
+  volunteer: "志工",
+};
 function RiskCard({ risk }: { risk: AIRisk }) {
   return (
     <article className="risk-card">
@@ -130,11 +145,17 @@ export default function Home() {
   const [runToken, setRunToken] = useState(0);
   const [speed, setSpeed] = useState(6);
   const [simulated, setSimulated] = useState(false);
+  // 後端 knowledge 請求限制（429）要求的等待截止時間與剩餘秒數。
+  const [retryAt, setRetryAt] = useState<number | null>(null);
+  const [retryLeft, setRetryLeft] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const detailHeading = useRef<HTMLHeadingElement | null>(null);
   const tabsRef = useRef<HTMLElement | null>(null);
   const busy = phase !== "idle";
+  const coolingDown = retryAt !== null && retryLeft > 0;
   const kb = knowledge?.knowledge_base;
+  const roles = kb?.roles ?? [];
+  const downgraded = knowledge?.verification?.downgraded_to_unverified ?? [];
   const result = experiment?.status === "DONE" ? experiment.result : null;
   const times =
     kb?.timeline.map((event) =>
@@ -201,6 +222,17 @@ export default function Home() {
     ) || [];
 
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    if (retryAt === null) return;
+    const tick = () => {
+      const left = Math.ceil((retryAt - Date.now()) / 1000);
+      setRetryLeft(Math.max(0, left));
+      if (left <= 0) setRetryAt(null);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [retryAt]);
   useEffect(() => {
     if (page !== "flow") setPlaying(false);
   }, [page]);
@@ -296,7 +328,7 @@ export default function Home() {
     }
   }
   async function upload() {
-    if (!file || busy) return;
+    if (!file || busy || coolingDown) return;
     if (
       file.size === 0 ||
       file.size > 20 * 1024 * 1024 ||
@@ -336,7 +368,14 @@ export default function Home() {
       }
       await simulate(data, [], operation.signal);
     } catch (problem) {
-      if (!operation.signal.aborted) setError(reportError(problem));
+      if (operation.signal.aborted) return;
+      if (
+        problem instanceof ApiError &&
+        problem.status === 429 &&
+        problem.retryAfterSeconds
+      )
+        setRetryAt(Date.now() + problem.retryAfterSeconds * 1000);
+      setError(reportError(problem));
     } finally {
       if (controller.current === operation) setPhase("idle");
     }
@@ -449,10 +488,14 @@ export default function Home() {
             />
             <button
               className="primary upload-action"
-              disabled={!file || busy}
+              disabled={!file || busy || coolingDown}
               onClick={upload}
             >
-              {knowledge ? "分析新的企劃" : "開始分析活動"}
+              {coolingDown
+                ? `請 ${waitText(retryLeft)}後再試`
+                : knowledge
+                  ? "分析新的企劃"
+                  : "開始分析活動"}
             </button>
           </div>
         </section>
@@ -686,10 +729,26 @@ export default function Home() {
                           </dd>
                         </div>
                       ))}
+                      {roles.map((role, index) => (
+                        <div key={`role-${index}`}>
+                          <dt>{role.role}</dt>
+                          <dd>
+                            {role.status === "unverified"
+                              ? "待確認"
+                              : `${number(role.count)} 人`}
+                            <SourceLabel status={role.status} />
+                            <small>
+                              模擬角色：{agentKindLabels[role.kind] || role.kind}
+                            </small>
+                          </dd>
+                        </div>
+                      ))}
                     </dl>
                   </section>
                 </div>
-                {(kb.data_issues.length > 0 || kb.required_data.length > 0) && (
+                {(kb.data_issues.length > 0 ||
+                  kb.required_data.length > 0 ||
+                  downgraded.length > 0) && (
                   <section className="panel section-space">
                     <div className="section-heading">
                       <h3>活動前需要確認的事</h3>
@@ -711,6 +770,14 @@ export default function Home() {
                           <h4>{item.item}</h4>
                           <p className="muted">
                             {item.purpose || "請活動負責人確認後補齊。"}
+                          </p>
+                        </article>
+                      ))}
+                      {downgraded.map((item, index) => (
+                        <article key={`unverified-${index}`}>
+                          <h4>{item}</h4>
+                          <p className="muted">
+                            AI 整理的內容與原文對不上，請對照企劃確認。
                           </p>
                         </article>
                       ))}

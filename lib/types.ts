@@ -17,6 +17,14 @@ export interface TimelineEvent extends Sourced {
   location_detail?: string | null;
   responsible: string | null;
 }
+export type AgentKind =
+  "participant" | "staff" | "speaker" | "security" | "volunteer";
+/** 文件中的一個角色與人數（後端 RoleCount），編譯時會成為 EventSimIR.agents。 */
+export interface RoleCount extends Sourced {
+  role: string;
+  kind: AgentKind;
+  count: number;
+}
 export interface KnowledgeBase {
   title: string;
   overview: Item[];
@@ -48,6 +56,8 @@ export interface KnowledgeBase {
   contingency: Item[];
   data_issues: { description: string; pages: number[] }[];
   required_data: { item: string; purpose: string | null; priority: string }[];
+  /** 舊版後端沒有這個欄位。 */
+  roles?: RoleCount[];
 }
 export interface KnowledgeResponse {
   schema_version: string;
@@ -55,6 +65,13 @@ export interface KnowledgeResponse {
   source: { file_name: string; document_id: string };
   markdown: string;
   knowledge_base: KnowledgeBase;
+  /** 被核對降級為「待查證」的項目（舊版後端沒有）。 */
+  verification?: { downgraded_to_unverified: string[] };
+  llm?: {
+    model: string | null;
+    prompt_version: string;
+    calls: Record<string, unknown>[];
+  };
 }
 export interface AIRisk {
   title: string;

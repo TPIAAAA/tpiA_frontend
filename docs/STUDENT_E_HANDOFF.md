@@ -5,10 +5,10 @@
 | 工作 | 目前可確認的內容 | 缺口 |
 |---|---|---|
 | 資料與實驗 UI | 文件上傳、知識庫、AI 建議、缺值確認、Experiment 輪詢與時程重播 | 持久化、完整 Model Builder、版本及報告；A–D 未提供的 HTTP API 需協作 |
-| API Client | 同源 Next.js proxy，Gateway 模式、專用金鑰與 Demo／Experiment 端到端驗收 | 文件 API 需後端整合後重驗 |
-| MySQL migration | 後端 `Lele` 分支已改用 Alembic：baseline `0001`、Compose `migrate` 服務、舊資料庫自動接管，SQLite／MySQL 8.4 測試通過（見後端 `docs/MIGRATIONS.md`） | 尚未部署到本機運行中的後端；正式環境升級前的備份流程 |
+| API Client | 同源 Next.js proxy，Gateway 模式、專用金鑰與 Demo／Experiment 端到端驗收；proxy 轉發 `Retry-After`，knowledge 回 429 時上傳按鈕倒數停用；顯示知識庫 `roles`（角色人數）與 `verification` 降級為待查證的項目 | 文件 API 需以 `origin/Annie` 後端（含請求限制）重驗，含 digiRunner 路徑 |
+| MySQL migration | Alembic（baseline `0001`、Compose `migrate` 服務、舊資料庫自動接管）已併入後端 `Annie` 分支，SQLite／MySQL 8.4 測試與 CI 通過（見後端 `docs/MIGRATIONS.md`） | 正式環境升級前的備份流程；之後新增資料表都要附 migration |
 | Celery operations | 後端已有建立、執行與查詢 Experiment | Worker 運作檢查、失敗任務處理、重試、佇列及維運紀錄 |
-| digiRunner 註冊與治理 | 六條代理已註冊啟用，專用群組／金鑰、401 與啟停驗收通過 | 配額／限流、跨層追蹤、AI Gateway 與 G1–G7 需求對照 |
+| digiRunner 註冊與治理 | 六條代理已註冊啟用，專用群組／金鑰、401 與啟停驗收通過 | 每個用戶端的配額／限流與授權（後端 knowledge 限制以來源 IP 計次、存在記憶體，經 Gateway 時所有人共用 Gateway 的額度）、跨層追蹤、AI Gateway 與 G1–G7 需求對照 |
 | 部署與監控 | 前後端各有 Docker Compose 與 CI | 部署環境設定、健康監測、備份還原、告警與正式環境驗收 |
 
 這份清單是本機程式與文件的查核，沒有將整個 E 工作標為完成。後端 README 提及 G1–G7，但 repo 內未找到七項原始需求的完整定義；必須取得原始規格後逐項對照，不能自行編造 G1–G7 編號與內容。

@@ -78,14 +78,17 @@ async function proxy(
         503,
       );
     }
+    const responseHeaders = new Headers({
+      "Content-Type": response.contentType || "application/json",
+      "Cache-Control": "no-store",
+      "X-Request-ID": requestId,
+      "X-Plan2Sim-Upstream": config.transport,
+    });
+    // 429 / 503 的等待秒數（後端 knowledge 請求限制，或 Gateway 限流）。
+    if (response.retryAfter) responseHeaders.set("Retry-After", response.retryAfter);
     return new Response(response.text, {
       status: response.status,
-      headers: {
-        "Content-Type": response.contentType || "application/json",
-        "Cache-Control": "no-store",
-        "X-Request-ID": requestId,
-        "X-Plan2Sim-Upstream": config.transport,
-      },
+      headers: responseHeaders,
     });
   } catch (error) {
     if (error instanceof UpstreamConfigurationError) return errorResponse(error.message, 503);

@@ -6,11 +6,15 @@ import type {
   KnowledgeResponse,
   EventModel,
 } from "./types";
+import { parseRetryAfter, waitText } from "./retry";
+export { waitText };
 export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
     public detail: unknown,
+    /** 429／503 時後端（或 Gateway）要求等待的秒數；沒有提供時為 null。 */
+    public retryAfterSeconds: number | null = null,
   ) {
     super(message);
   }
@@ -21,14 +25,21 @@ export async function requestJson<T>(
 ): Promise<T> {
   const response = await fetch(path, { ...options, cache: "no-store" });
   const text = await response.text();
+  const retryAfter =
+    response.status === 429 || response.status === 503
+      ? parseRetryAfter(response.headers.get("Retry-After"))
+      : null;
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
     throw new ApiError(
-      "服務回傳格式不正確，請稍後重試。",
+      response.status === 429
+        ? tooManyRequests(retryAfter)
+        : "服務回傳格式不正確，請稍後重試。",
       response.status,
       null,
+      retryAfter,
     );
   }
   options.signal?.throwIfAborted();
@@ -39,10 +50,17 @@ export async function requestJson<T>(
         ? detail
         : typeof detail === "object" && detail && "message" in detail
           ? String(detail.message)
-          : "處理失敗，請確認資料或稍後重試。";
-    throw new ApiError(message, response.status, detail);
+          : response.status === 429
+            ? tooManyRequests(retryAfter)
+            : "處理失敗，請確認資料或稍後重試。";
+    throw new ApiError(message, response.status, detail, retryAfter);
   }
   return data as T;
+}
+function tooManyRequests(seconds: number | null) {
+  return seconds
+    ? `目前請求太多，請 ${waitText(seconds)}後再試。`
+    : "目前請求太多，請稍後再試。";
 }
 export function buildKnowledge(file: File, signal: AbortSignal) {
   const body = new FormData();
