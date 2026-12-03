@@ -5,6 +5,8 @@ import type {
   Experiment,
   KnowledgeResponse,
   EventModel,
+  AgentRun,
+  PopulationPreset,
 } from "./types";
 import { parseRetryAfter, waitText } from "./retry";
 export { waitText };
@@ -110,6 +112,25 @@ export function createExperiment(model: EventModel, signal: AbortSignal) {
 export function getExperiment(id: string, signal: AbortSignal) {
   return requestJson<Experiment>(
     `/api/backend/experiments/${encodeURIComponent(id)}`,
+    { signal },
+  );
+}
+export function createAgentRun(
+  model: EventModel,
+  population: PopulationPreset,
+  signal: AbortSignal,
+) {
+  // schedule "agents": queues and speaker overruns can push activities later.
+  return requestJson<AgentRun>("/api/backend/agent-runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, seed: 42, population, schedule: "agents" }),
+    signal,
+  });
+}
+export function getAgentRun(id: string, signal: AbortSignal) {
+  return requestJson<AgentRun>(
+    `/api/backend/agent-runs/${encodeURIComponent(id)}`,
     { signal },
   );
 }

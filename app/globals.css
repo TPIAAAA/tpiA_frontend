@@ -1227,3 +1227,39 @@ footer {
     transition: none !important;
   }
 }
+
+/* 參加者行為模擬（Agent 世界） */
+.agent-panel {
+  margin-top: 24px;
+  padding: 20px;
+  border: 1px solid var(--line, #e4dcdc);
+  border-radius: 12px;
+}
+.agent-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.agent-panel-head h3 {
+  margin: 0;
+}
+.agent-panel-head label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.agent-panel-note {
+  margin: 8px 0 16px;
+  font-size: 0.9em;
+  opacity: 0.8;
+}
+.agent-reasons,
+.agent-warnings {
+  margin: 12px 0 0;
+  padding-left: 20px;
+}
+.agent-warnings {
+  color: #8a5300;
+}
