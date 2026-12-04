@@ -7,7 +7,14 @@
 - 使用者已建立專用用戶端 `plan2sim-frontend`。專用群組 `plan2sim-local`（ID `2000000000`）只包含下列六條 API，不含 Admin Console 群組。
 - 專用 X-Api-Key 別名 `plan2sim-local-202612`，有效日期為 2026/12/01–2026/12/31。用戶端測試 email 為 `plan2sim@example.invalid`；這不是實際收件信箱。完整值經本次通知排程的官方管理 API 取得，只寫入 Git 忽略的 `.env`／`.env.local`，檔案權限 600。
 - 本機前端 `http://localhost:3000` 已切換至 `digirunner`。實測包含前端同源入口、Gateway 授權與啟停、FastAPI 同步 Demo、Redis/Celery 非同步 Experiment 與結果輪詢。
-- AI 建議 `/api/insights` 仍直連 Modal；文件 API 尚未在運行中的 main 後端提供。獨立科學營預覽 `http://localhost:3001` 保留原本環境，不算本次 Gateway 文件上傳驗收。
+- AI 建議 `/api/insights` 仍直連 Modal。獨立科學營預覽 `http://localhost:3001` 保留原本環境，不算本次 Gateway 文件上傳驗收。
+
+### 2026-12-04 更新
+
+- 本機後端（8000）已升級為 `Annie` `9e8c5ac`：Alembic 接管舊資料庫並升到 `0002`（`simulation_runs`），升級前的 MySQL 備份在 `~/plan2sim-backups/`（不進 Git）。`.env` 設 `DOCUMENT_LLM_PROVIDER=modal`，企劃書沿用 Modal Qwen 解析，不送 Google。
+- 直連 FastAPI 驗證：Experiment、Agent 世界（含 `/agents?offset=&limit=` 分頁）、情境研究都在 MySQL＋Celery 完成。
+- 本機前端（3000）已重建為含 Agent 現場模擬與情境研究的版本。經 Gateway 時 `agent-runs`、`studies` 回 404，原因是 Gateway 尚未註冊。
+- **待辦（需管理台登入）**：以 `npm run export:gateway` 產生的匯入檔，在 digiRunner 註冊並啟用 `documents/knowledge`、`documents/compile` 與下表六條「待註冊」路徑，加入群組 `plan2sim-local`，再執行 `check-gateway.mjs --agent-run --study`。
 
 ## 連線路徑
 

@@ -6,8 +6,8 @@
 |---|---|---|
 | 資料與實驗 UI | 文件上傳、知識庫、AI 建議、缺值確認、Experiment 輪詢與時程重播；Agent 現場模擬（人口類型、座位、分隊指派、人物原型、分頁結果）與情境研究（KPI、壓力情境、模擬風險、改善建議） | 持久化、完整 Model Builder、版本及報告；Agent 事件的視覺化重播 |
 | API Client | 同源 Next.js proxy，Gateway 模式、專用金鑰與 Demo／Experiment 端到端驗收；proxy 轉發 `Retry-After`，knowledge 回 429 時上傳按鈕倒數停用；顯示知識庫 `roles`（角色人數）與 `verification` 降級為待查證的項目 | 文件 API 需以 `origin/Annie` 後端（含請求限制）重驗，含 digiRunner 路徑 |
-| MySQL migration | Alembic（baseline `0001`、Compose `migrate` 服務、舊資料庫自動接管）已併入後端 `Annie` 分支，SQLite／MySQL 8.4 測試與 CI 通過（見後端 `docs/MIGRATIONS.md`） | 正式環境升級前的備份流程；之後新增資料表都要附 migration |
-| Celery operations | 後端已有建立、執行與查詢 Experiment | Worker 運作檢查、失敗任務處理、重試、佇列及維運紀錄 |
+| MySQL migration | Alembic（baseline `0001`、Compose `migrate` 服務、舊資料庫自動接管）已併入後端 `Annie` 分支，SQLite／MySQL 8.4 測試與 CI 通過（見後端 `docs/MIGRATIONS.md`） | 本機已於 12-04 升到 `0002`（先 `mysqldump` 備份至 `~/plan2sim-backups/`，再 `docker compose run --rm migrate`）；正式環境照同一流程，之後新增資料表都要附 migration |
+| Celery operations | Experiment、Agent 世界、情境研究三種背景工作在本機 MySQL＋Celery 實測完成；前端共用 `pollJob` 輪詢 | Worker 運作檢查、失敗任務處理、重試、佇列及維運紀錄 |
 | digiRunner 註冊與治理 | 原有六條代理已註冊啟用；`agent-runs`、`studies` 共六條新路徑待手動註冊（`check-gateway.mjs --agent-run --study` 驗收），專用群組／金鑰、401 與啟停驗收通過 | 每個用戶端的配額／限流與授權（後端 knowledge 限制以來源 IP 計次、存在記憶體，經 Gateway 時所有人共用 Gateway 的額度）、跨層追蹤、AI Gateway 與 G1–G7 需求對照 |
 | 部署與監控 | 前後端各有 Docker Compose 與 CI | 部署環境設定、健康監測、備份還原、告警與正式環境驗收 |
 
