@@ -64,10 +64,16 @@ export function matchedActivity(
   event: TimelineEvent,
   compilation: Compilation | null,
 ) {
-  const ids = [
-    event.activity,
-    `${(event.start || "").replace(":", "")}_${event.activity}`,
-  ];
+  // Same id rules as the backend: the knowledge-base table cell turns "|" into
+  // "／" and newlines into spaces (render.py _cell), and a repeated name gets a
+  // zero-padded HHMM prefix (extractors.py), e.g. 8:30 -> "0830_".
+  const name = event.activity.replace(/\|/g, "／").replace(/\n/g, " ").trim();
+  const start = clockMinutes((event.start || "").trim());
+  const ids = [name];
+  if (start !== null)
+    ids.push(
+      `${String(Math.floor(start / 60)).padStart(2, "0")}${String(start % 60).padStart(2, "0")}_${name}`,
+    );
   return compilation?.ir.activities.find((activity) =>
     ids.includes(activity.id),
   );

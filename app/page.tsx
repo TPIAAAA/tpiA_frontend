@@ -254,14 +254,20 @@ export default function Home() {
             return {
               activity,
               index: activityIds.get(activity.id),
-              delay: result.delays_min[activity.id] ?? 0,
+              // null: the run ended before this activity started (no delay
+              // recorded); shown as "not started", never as "on time".
+              delay: result.delays_min[activity.id] ?? null,
               planned: origin + activity.planned_start_min,
               started: started ? origin + started.sim_time_min : null,
             };
           })
-          .sort((a, b) => b.delay - a.delay)
+          .sort((a, b) => (b.delay ?? Infinity) - (a.delay ?? Infinity))
       : [];
-  const maxDelay = Math.max(0, ...delayRows.map((row) => row.delay));
+  const delayed = delayRows.filter(
+    (row): row is typeof row & { delay: number } => row.delay !== null,
+  );
+  const notStarted = delayRows.length - delayed.length;
+  const maxDelay = Math.max(0, ...delayed.map((row) => row.delay));
   const activityName = (id: string) => {
     const index = activityIds.get(id);
     return index === undefined ? id : kb?.timeline[index]?.activity || id;
@@ -1093,7 +1099,9 @@ export default function Home() {
                         const info = insightFor(index);
                         const activity = matchedActivity(event, compilation);
                         const delay =
-                          result && activity ? result.delays_min[activity.id] : undefined;
+                          result && activity
+                            ? (result.delays_min[activity.id] ?? null)
+                            : undefined;
                         return (
                           <li key={index}>
                             <time className="event-time-lg">{timeLabel(index)}</time>
@@ -1108,9 +1116,11 @@ export default function Home() {
                                 </span>
                                 {delay !== undefined && (
                                   <span className="tag">
-                                    {delay > 0
-                                      ? `模擬延誤 ${number(delay)} 分鐘`
-                                      : "模擬準時開始"}
+                                    {delay === null
+                                      ? "模擬未開始"
+                                      : delay > 0
+                                        ? `模擬延誤 ${number(delay)} 分鐘`
+                                        : "模擬準時開始"}
                                   </span>
                                 )}
                               </div>
@@ -1199,10 +1209,13 @@ export default function Home() {
                   <strong>{number(maxDelay)} 分鐘</strong>
                   <p className="muted">
                     {maxDelay > 0
-                      ? `發生在「${activityName(delayRows[0].activity.id)}」。`
-                      : "所有事件都依原訂時間開始。"}
-                    {" "}共 {delayRows.filter((row) => row.delay > 0).length} ／{" "}
-                    {delayRows.length} 個事件延後開始。
+                      ? `發生在「${activityName(delayed.find((row) => row.delay === maxDelay)!.activity.id)}」。`
+                      : notStarted
+                        ? "已開始的事件都依原訂時間開始。"
+                        : "所有事件都依原訂時間開始。"}
+                    {" "}共 {delayed.filter((row) => row.delay > 0).length} ／{" "}
+                    {delayRows.length} 個事件延後開始
+                    {notStarted ? `，${notStarted} 個事件在模擬結束前未開始` : ""}。
                   </p>
                 </div>
                 <ol className="delay-list panel section-space">
@@ -1211,7 +1224,10 @@ export default function Home() {
                       (item) => item.id === row.activity.resource_id,
                     );
                     return (
-                      <li key={row.activity.id} className={row.delay > 0 ? "late" : ""}>
+                      <li
+                        key={row.activity.id}
+                        className={row.delay === null || row.delay > 0 ? "late" : ""}
+                      >
                         <div className="delay-name">
                           <strong className="event-name-md">
                             {activityName(row.activity.id)}
@@ -1222,15 +1238,24 @@ export default function Home() {
                             {" "}· 長度 {number(row.activity.duration_min)} 分鐘
                           </small>
                         </div>
-                        <div className="delay-bar" title={`${number(row.delay)} 分鐘`}>
+                        <div
+                          className="delay-bar"
+                          title={row.delay === null ? "模擬未開始" : `${number(row.delay)} 分鐘`}
+                        >
                           <i aria-hidden="true">
                             <span
                               style={{
-                                width: `${maxDelay ? (row.delay / maxDelay) * 100 : 0}%`,
+                                width: `${row.delay === null ? 100 : maxDelay ? (row.delay / maxDelay) * 100 : 0}%`,
                               }}
                             />
                           </i>
-                          <b>{row.delay > 0 ? `${number(row.delay)} 分鐘` : "準時"}</b>
+                          <b>
+                            {row.delay === null
+                              ? "未開始"
+                              : row.delay > 0
+                                ? `${number(row.delay)} 分鐘`
+                                : "準時"}
+                          </b>
                         </div>
                         <p className="delay-cause">
                           {resource && `使用場地 ${resource.id}（同時可進行 ${resource.capacity} 項）`}
@@ -1341,7 +1366,9 @@ export default function Home() {
                       <span>後端模擬的開始延誤</span>
                       <strong>
                         {eventResult && result
-                          ? `${number(result.delays_min[eventResult.id] || 0)} 分鐘`
+                          ? result.delays_min[eventResult.id] === undefined
+                            ? "模擬結束前未開始"
+                            : `${number(result.delays_min[eventResult.id])} 分鐘`
                           : "尚無結果"}
                       </strong>
                       <small>
