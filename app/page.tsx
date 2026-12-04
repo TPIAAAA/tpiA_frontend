@@ -5,7 +5,9 @@ import {
   analyzeKnowledge,
   buildKnowledge,
   compileKnowledge,
+  createAgentRun,
   createExperiment,
+  getAgentRun,
   getExperiment,
   waitText,
 } from "../lib/api";
@@ -16,6 +18,7 @@ import {
   eventTiming,
   fact,
   field,
+  participantCount,
   issueTitle,
   matchedActivity,
   timelineOrigin,
@@ -31,13 +34,24 @@ import type {
   Item,
   KnowledgeResponse,
   SourceStatus,
+  AgentRun,
+  AgentRunResult,
+  EventModel,
+  PopulationPreset,
 } from "../lib/types";
 import { JobTimeoutError, pollJob } from "../lib/jobs";
+import { POPULATION_PRESETS } from "../lib/types";
 import { AgentRunPanel } from "./agent-run-panel";
 import { StudyPanel } from "./study-panel";
 
 type Phase =
-  "idle" | "knowledge" | "insights" | "compile" | "pending" | "running";
+  | "idle"
+  | "knowledge"
+  | "insights"
+  | "compile"
+  | "pending"
+  | "running"
+  | "agents";
 type Page = "overview" | "flow" | "risks" | "agents" | "event" | "delays";
 const phaseLabels: Record<Phase, string> = {
   idle: "",
@@ -46,7 +60,38 @@ const phaseLabels: Record<Phase, string> = {
   compile: "正在確認活動資訊並準備模擬",
   pending: "模擬已排入佇列，等待執行",
   running: "正在依活動時程與資源計算延誤",
+  agents: "正在模擬每位參加者與工作人員的行為（排隊、等候、提早離開）",
 };
+const leaveReasonLabels: Record<string, string> = {
+  agenda_finished: "參加到最後",
+  schedule_done: "行程結束",
+  shift_over: "工作人員下班",
+  low_willingness: "參與意願低，提早離開",
+  impatient_leave: "等候太久而離開",
+  required_closed: "錯過必要活動（例如報到）而離開",
+};
+const EARLY_LEAVE = ["low_willingness", "impatient_leave", "required_closed"];
+function agentSummary(run: AgentRunResult, model: EventModel) {
+  const participants = model.agents
+    .filter((agent) => agent.role === "participant")
+    .reduce((sum, agent) => sum + agent.count, 0);
+  const early = EARLY_LEAVE.reduce(
+    (sum, key) => sum + (run.leave_reasons[key] ?? 0),
+    0,
+  );
+  // Only service desks (e.g. check-in) have a real queue; for sessions the
+  // count is people waiting at the door before the start.
+  const queue = Object.entries(run.activity_stats)
+    .filter(([, stats]) => stats.kind === "service")
+    .sort((a, b) => b[1].max_queue - a[1].max_queue)[0];
+  const lowest = Object.entries(run.completed).sort((a, b) => a[1] - b[1])[0];
+  return { participants, early, stayed: participants - early, queue, lowest };
+}
+// Camps keep students for the whole day; other events default to the general
+// conference population. The user can switch presets after the run.
+function guessPopulation(title: string): PopulationPreset {
+  return /營/.test(title) ? "camp" : "conference";
+}
 const number = (value: number) =>
   new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 1 }).format(value);
 function delayText(risk: AIRisk) {
@@ -114,6 +159,9 @@ export default function Home() {
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [compilation, setCompilation] = useState<Compilation | null>(null);
   const [experiment, setExperiment] = useState<Experiment | null>(null);
+  const [agentRun, setAgentRun] = useState<AgentRun | null>(null);
+  const [agentError, setAgentError] = useState("");
+  const [population, setPopulation] = useState<PopulationPreset | null>(null);
   const [issues, setIssues] = useState<CompilationIssue[]>([]);
   const [assumptions, setAssumptions] = useState<
     Record<string, { value: string; reason: string }>
@@ -146,7 +194,13 @@ export default function Home() {
   const kb = knowledge?.knowledge_base;
   const roles = kb?.roles ?? [];
   const downgraded = knowledge?.verification?.downgraded_to_unverified ?? [];
-  const result = experiment?.status === "DONE" ? experiment.result : null;
+  const agentResult = agentRun?.status === "DONE" ? agentRun.result : null;
+  // With an agent run, the timeline and delays come from the agents (queues and
+  // early leavers change them); otherwise from the schedule-only engine run.
+  const result =
+    agentResult?.activities ??
+    (experiment?.status === "DONE" ? experiment.result : null);
+  const preset: PopulationPreset = population ?? guessPopulation(kb?.title ?? "");
   const times =
     kb?.timeline.map((event) =>
       eventTiming(event, kb, compilation, result, simulated),
@@ -190,14 +244,20 @@ export default function Home() {
             return {
               activity,
               index: activityIds.get(activity.id),
-              delay: result.delays_min[activity.id] ?? 0,
+              // null: the run ended before this activity started (no delay
+              // recorded); shown as "not started", never as "on time".
+              delay: result.delays_min[activity.id] ?? null,
               planned: origin + activity.planned_start_min,
               started: started ? origin + started.sim_time_min : null,
             };
           })
-          .sort((a, b) => b.delay - a.delay)
+          .sort((a, b) => (b.delay ?? Infinity) - (a.delay ?? Infinity))
       : [];
-  const maxDelay = Math.max(0, ...delayRows.map((row) => row.delay));
+  const delayed = delayRows.filter(
+    (row): row is typeof row & { delay: number } => row.delay !== null,
+  );
+  const notStarted = delayRows.length - delayed.length;
+  const maxDelay = Math.max(0, ...delayed.map((row) => row.delay));
   const activityName = (id: string) => {
     const index = activityIds.get(id);
     return index === undefined ? id : kb?.timeline[index]?.activity || id;
@@ -212,6 +272,10 @@ export default function Home() {
     ) || [];
 
   useEffect(() => () => controller.current?.abort(), []);
+  // Start the LLM GPU now so it is ready by the time a plan is uploaded.
+  useEffect(() => {
+    void fetch("/api/warmup", { method: "POST" }).catch(() => {});
+  }, []);
   useEffect(() => {
     if (retryAt === null) return;
     const tick = () => {
@@ -292,6 +356,50 @@ export default function Home() {
       throw new Error(next.error || "模擬執行失敗，請確認活動資料後重試。");
     if (!next.result) throw new Error("模擬已結束但尚無結果，請重新查詢。");
   }
+  async function runAgents(
+    model: EventModel,
+    chosen: PopulationPreset,
+    signal: AbortSignal,
+  ) {
+    setAgentError("");
+    setPhase("agents");
+    try {
+      // schedule "agents": queues and speaker overruns can push activities later.
+      const created = await createAgentRun(
+        model,
+        { population: chosen, schedule: "agents" },
+        signal,
+      );
+      let run;
+      try {
+        run = await pollJob(created, getAgentRun, {
+          signal,
+          onUpdate: setAgentRun,
+        });
+      } catch (problem) {
+        if (problem instanceof JobTimeoutError)
+          throw new Error("參加者行為模擬仍在處理中，請稍後重新選擇參加者類型。");
+        throw problem;
+      }
+      if (run.status === "FAILED")
+        throw new Error(run.error || "參加者行為模擬失敗。");
+    } catch (problem) {
+      if (signal.aborted) throw problem;
+      // The schedule-only result is still shown when the agent run fails.
+      setAgentRun(null);
+      setAgentError(reportError(problem));
+    }
+  }
+  async function changePopulation(next: PopulationPreset) {
+    setPopulation(next);
+    if (!compilation || busy) return;
+    const operation = startOperation();
+    try {
+      await runAgents(compilation.ir, next, operation.signal);
+    } finally {
+      if (controller.current === operation) setPhase("idle");
+    }
+  }
   async function simulate(
     data: KnowledgeResponse,
     additions: Assumption[],
@@ -306,6 +414,9 @@ export default function Home() {
       const task = await createExperiment(compiled.ir, signal);
       setExperiment(task);
       await pollExperiment(task, signal);
+      const chosen = population ?? guessPopulation(data.knowledge_base.title);
+      setPopulation(chosen);
+      await runAgents(compiled.ir, chosen, signal);
     } catch (problem) {
       if (signal.aborted) throw problem;
       if (
@@ -339,6 +450,9 @@ export default function Home() {
     setAnalysis(null);
     setCompilation(null);
     setExperiment(null);
+    setAgentRun(null);
+    setAgentError("");
+    setPopulation(null);
     setIssues([]);
     setAssumptions({});
     setConfirmedAssumptions([]);
@@ -410,6 +524,7 @@ export default function Home() {
       const confirmed = [...merged.values()];
       setConfirmedAssumptions(confirmed);
       setExperiment(null);
+      setAgentRun(null);
       setSimulated(false);
       await simulate(knowledge, confirmed, operation.signal);
     } catch (problem) {
@@ -568,13 +683,7 @@ export default function Home() {
               <div>
                 <span>參加人數</span>
                 <strong>
-                  <Fact
-                    item={field(
-                      kb.overview,
-                      "Expected Participants",
-                      "預計參加人數",
-                    )}
-                  />
+                  <Fact item={participantCount(kb)} />
                 </strong>
                 <small>以企劃的對象與人數為準</small>
               </div>
@@ -992,7 +1101,9 @@ export default function Home() {
                         const info = insightFor(index);
                         const activity = matchedActivity(event, compilation);
                         const delay =
-                          result && activity ? result.delays_min[activity.id] : undefined;
+                          result && activity
+                            ? (result.delays_min[activity.id] ?? null)
+                            : undefined;
                         return (
                           <li key={index}>
                             <time className="event-time-lg">{timeLabel(index)}</time>
@@ -1007,9 +1118,11 @@ export default function Home() {
                                 </span>
                                 {delay !== undefined && (
                                   <span className="tag">
-                                    {delay > 0
-                                      ? `模擬延誤 ${number(delay)} 分鐘`
-                                      : "模擬準時開始"}
+                                    {delay === null
+                                      ? "模擬未開始"
+                                      : delay > 0
+                                        ? `模擬延誤 ${number(delay)} 分鐘`
+                                        : "模擬準時開始"}
                                   </span>
                                 )}
                               </div>
@@ -1128,10 +1241,13 @@ export default function Home() {
                   <strong>{number(maxDelay)} 分鐘</strong>
                   <p className="muted">
                     {maxDelay > 0
-                      ? `發生在「${activityName(delayRows[0].activity.id)}」。`
-                      : "所有事件都依原訂時間開始。"}
-                    {" "}共 {delayRows.filter((row) => row.delay > 0).length} ／{" "}
-                    {delayRows.length} 個事件延後開始。
+                      ? `發生在「${activityName(delayed.find((row) => row.delay === maxDelay)!.activity.id)}」。`
+                      : notStarted
+                        ? "已開始的事件都依原訂時間開始。"
+                        : "所有事件都依原訂時間開始。"}
+                    {" "}共 {delayed.filter((row) => row.delay > 0).length} ／{" "}
+                    {delayRows.length} 個事件延後開始
+                    {notStarted ? `，${notStarted} 個事件在模擬結束前未開始` : ""}。
                   </p>
                 </div>
                 <ol className="delay-list panel section-space">
@@ -1140,7 +1256,10 @@ export default function Home() {
                       (item) => item.id === row.activity.resource_id,
                     );
                     return (
-                      <li key={row.activity.id} className={row.delay > 0 ? "late" : ""}>
+                      <li
+                        key={row.activity.id}
+                        className={row.delay === null || row.delay > 0 ? "late" : ""}
+                      >
                         <div className="delay-name">
                           <strong className="event-name-md">
                             {activityName(row.activity.id)}
@@ -1151,15 +1270,24 @@ export default function Home() {
                             {" "}· 長度 {number(row.activity.duration_min)} 分鐘
                           </small>
                         </div>
-                        <div className="delay-bar" title={`${number(row.delay)} 分鐘`}>
+                        <div
+                          className="delay-bar"
+                          title={row.delay === null ? "模擬未開始" : `${number(row.delay)} 分鐘`}
+                        >
                           <i aria-hidden="true">
                             <span
                               style={{
-                                width: `${maxDelay ? (row.delay / maxDelay) * 100 : 0}%`,
+                                width: `${row.delay === null ? 100 : maxDelay ? (row.delay / maxDelay) * 100 : 0}%`,
                               }}
                             />
                           </i>
-                          <b>{row.delay > 0 ? `${number(row.delay)} 分鐘` : "準時"}</b>
+                          <b>
+                            {row.delay === null
+                              ? "未開始"
+                              : row.delay > 0
+                                ? `${number(row.delay)} 分鐘`
+                                : "準時"}
+                          </b>
                         </div>
                         <p className="delay-cause">
                           {resource && `使用場地 ${resource.id}（同時可進行 ${resource.capacity} 項）`}
@@ -1270,7 +1398,9 @@ export default function Home() {
                       <span>後端模擬的開始延誤</span>
                       <strong>
                         {eventResult && result
-                          ? `${number(result.delays_min[eventResult.id] || 0)} 分鐘`
+                          ? result.delays_min[eventResult.id] === undefined
+                            ? "模擬結束前未開始"
+                            : `${number(result.delays_min[eventResult.id])} 分鐘`
                           : "尚無結果"}
                       </strong>
                       <small>
@@ -1425,6 +1555,92 @@ export default function Home() {
                       </button>
                     )}
                   </div>
+                </div>
+              )}
+              {compilation && (agentRun || agentError || phase === "agents") && (
+                <div className="agent-panel">
+                  <div className="agent-panel-head">
+                    <h3>參加者行為模擬</h3>
+                    <label>
+                      參加者類型
+                      <select
+                        value={preset}
+                        disabled={busy}
+                        onChange={(event) =>
+                          changePopulation(event.target.value as PopulationPreset)
+                        }
+                      >
+                        {Object.entries(POPULATION_PRESETS).map(([key, label]) => (
+                          <option key={key} value={key}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <p className="agent-panel-note">
+                    每位參加者與工作人員都依所選類型產生個人特徵（耐心、參與意願、步行速度、到場時間等）。
+                    排隊與提早離開會影響上方的時程與延誤。參數未經實際資料校準，適合比較不同安排，不是精確預測。
+                  </p>
+                  {agentError && (
+                    <p className="simulation-error" role="alert">
+                      {agentError}（上方改顯示只依時程與場地計算的結果）
+                    </p>
+                  )}
+                  {agentResult &&
+                    (() => {
+                      const summary = agentSummary(agentResult, compilation.ir);
+                      return (
+                        <>
+                          <div className="simulation-stats">
+                            <div>
+                              <span>參加到最後</span>
+                              <strong>
+                                {summary.stayed} ／ {summary.participants} 人
+                              </strong>
+                            </div>
+                            <div>
+                              <span>提早離開</span>
+                              <strong>{summary.early} 人</strong>
+                            </div>
+                            {summary.queue && summary.queue[1].max_queue > 0 && (
+                              <div>
+                                <span>服務台最長排隊：{summary.queue[0]}</span>
+                                <strong>{summary.queue[1].max_queue} 人</strong>
+                                {summary.queue[1].mean_service_wait_min !== null && (
+                                  <small>
+                                    平均等候{" "}
+                                    {number(summary.queue[1].mean_service_wait_min)} 分鐘
+                                  </small>
+                                )}
+                              </div>
+                            )}
+                            {summary.lowest && (
+                              <div>
+                                <span>出席最少：{summary.lowest[0]}</span>
+                                <strong>{summary.lowest[1]} 人</strong>
+                              </div>
+                            )}
+                          </div>
+                          <ul className="agent-reasons">
+                            {Object.entries(agentResult.leave_reasons)
+                              .filter(([, count]) => count > 0)
+                              .map(([reason, count]) => (
+                                <li key={reason}>
+                                  {leaveReasonLabels[reason] ?? reason}：{count} 人
+                                </li>
+                              ))}
+                          </ul>
+                          {agentResult.warnings.length > 0 && (
+                            <ul className="agent-warnings">
+                              {agentResult.warnings.map((warning) => (
+                                <li key={warning}>{warning}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </>
+                      );
+                    })()}
                 </div>
               )}
               {compilation && compilation.needs_review.length > 0 && (

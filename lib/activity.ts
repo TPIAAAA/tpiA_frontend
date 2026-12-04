@@ -10,6 +10,33 @@ export function field(items: Item[], ...labels: string[]) {
     labels.some((label) => item.label.toLowerCase() === label.toLowerCase()),
   );
 }
+// The plan often gives head counts only as roles (e.g. "8小組(每組4人)" -> 32
+// participants), not as the "Expected Participants" field. Fall back to the
+// checked participant roles, which are also what the simulation uses.
+export function participantCount(kb: KnowledgeBase): Item | undefined {
+  const stated = field(kb.overview, "Expected Participants", "預計參加人數");
+  if (
+    stated?.value &&
+    (stated.status === "confirmed" || stated.status === "inferred")
+  )
+    return stated;
+  const roles = (kb.roles ?? []).filter(
+    (role) =>
+      role.kind === "participant" &&
+      (role.status === "confirmed" || role.status === "inferred"),
+  );
+  if (!roles.length) return stated;
+  return {
+    label: "Expected Participants",
+    value: `${roles.reduce((sum, role) => sum + role.count, 0)} 人`,
+    status: roles.every((role) => role.status === "confirmed")
+      ? "confirmed"
+      : "inferred",
+    pages: [...new Set(roles.flatMap((role) => role.pages))],
+    quote: roles[0].quote,
+    note: roles.map((role) => role.note).filter(Boolean).join("；") || null,
+  };
+}
 export function fact(item?: Item) {
   return item?.value &&
     item.status !== "missing" &&
@@ -37,10 +64,16 @@ export function matchedActivity(
   event: TimelineEvent,
   compilation: Compilation | null,
 ) {
-  const ids = [
-    event.activity,
-    `${(event.start || "").replace(":", "")}_${event.activity}`,
-  ];
+  // Same id rules as the backend: the knowledge-base table cell turns "|" into
+  // "／" and newlines into spaces (render.py _cell), and a repeated name gets a
+  // zero-padded HHMM prefix (extractors.py), e.g. 8:30 -> "0830_".
+  const name = event.activity.replace(/\|/g, "／").replace(/\n/g, " ").trim();
+  const start = clockMinutes((event.start || "").trim());
+  const ids = [name];
+  if (start !== null)
+    ids.push(
+      `${String(Math.floor(start / 60)).padStart(2, "0")}${String(start % 60).padStart(2, "0")}_${name}`,
+    );
   return compilation?.ir.activities.find((activity) =>
     ids.includes(activity.id),
   );

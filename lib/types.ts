@@ -139,6 +139,19 @@ export interface Experiment {
   result: SimulationResult | null;
   error: string | null;
 }
+// Agent world (POST /api/v1/agent-runs): every participant and staff member is
+// an agent generated from a population preset, so their traits change the result.
+export const POPULATION_PRESETS = {
+  camp: "營隊（學員幾乎全程參加）",
+  conference: "研討會／講座（以一般成年人為主）",
+  campus_open_day: "校園開放日（學生、親子、行動不便者混合）",
+  accompanying_children: "帶小孩同行（步行較慢、3～4 人一起）",
+  mobility_assistance: "需要行動協助（步行較慢、有人陪同）",
+} as const;
+export type PopulationPreset = keyof typeof POPULATION_PRESETS;
+/** 舊名稱（PR #3），與下方 Agent 世界型別相同。 */
+export type AgentActivityStats = ActivityStats;
+export type AgentRunResult = AgentWorldSummary;
 export interface CompilationIssue {
   field_path: string;
   code: string;
@@ -184,12 +197,6 @@ export interface Page<T> {
 }
 
 // ---------------------------------------------------------------- Agent 世界
-export type PopulationPreset =
-  | "conference"
-  | "camp"
-  | "accompanying_children"
-  | "mobility_assistance"
-  | "campus_open_day";
 export interface Archetype {
   label: string;
   goals: string[];

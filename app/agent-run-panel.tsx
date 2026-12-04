@@ -17,14 +17,12 @@ import type {
   Page,
   PopulationPreset,
 } from "../lib/types";
+import { POPULATION_PRESETS } from "../lib/types";
 
-const presets: [PopulationPreset, string, string][] = [
-  ["conference", "研討會／一般活動", "參加者依意願可能提早離開"],
-  ["camp", "營隊", "學員以小隊行動，幾乎都會待到最後"],
-  ["accompanying_children", "親子同行", "有孩童同行，步速較慢、同行人數較多"],
-  ["mobility_assistance", "行動協助需求", "部分參加者需要協助移動"],
-  ["campus_open_day", "校園開放日", "人潮分散、來去自由"],
-];
+const presets = Object.entries(POPULATION_PRESETS) as [
+  PopulationPreset,
+  string,
+][];
 const leaveLabels: Record<string, string> = {
   agenda_finished: "活動結束後離開",
   schedule_done: "排定任務完成",
@@ -298,9 +296,6 @@ export function AgentRunPanel({
                 </option>
               ))}
             </select>
-            <small className="muted">
-              {presets.find(([value]) => value === population)?.[2]}
-            </small>
           </label>
           <label>
             活動時間
