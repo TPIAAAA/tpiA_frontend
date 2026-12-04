@@ -14,7 +14,10 @@
 - 本機後端（8000）已升級為 `Annie` `9e8c5ac`：Alembic 接管舊資料庫並升到 `0002`（`simulation_runs`），升級前的 MySQL 備份在 `~/plan2sim-backups/`（不進 Git）。`.env` 設 `DOCUMENT_LLM_PROVIDER=modal`，企劃書沿用 Modal Qwen 解析，不送 Google。
 - 直連 FastAPI 驗證：Experiment、Agent 世界（含 `/agents?offset=&limit=` 分頁）、情境研究都在 MySQL＋Celery 完成。
 - 本機前端（3000）已重建為含 Agent 現場模擬與情境研究的版本。經 Gateway 時 `agent-runs`、`studies` 回 404，原因是 Gateway 尚未註冊。
-- **待辦（需管理台登入）**：以 `npm run export:gateway` 產生的匯入檔，在 digiRunner 註冊並啟用 `documents/knowledge`、`documents/compile` 與下表六條「待註冊」路徑，加入群組 `plan2sim-local`，再執行 `check-gateway.mjs --agent-run --study`。
+- 12-04 以 OpenAPI 匯入（目標 URL `http://host.docker.internal:8000`）註冊並啟用 8 條：`documents/knowledge`、`documents/compile`、`agent-runs`、`agent-runs/{p}`、`agent-runs/{p}/agents`、`agent-runs/{p}/events`、`studies`、`studies/{p}`；名稱沿用「Plan2Sim - …」，No Auth 未勾選，JWT 維持預設停用。群組 `plan2sim-local` 現在包含全部 14 條，描述同步更新（群組描述過長會回 1286 更新失敗）。
+- `check-gateway.mjs --agent-run --study` 全部 PASS：Agent 世界分頁的 `offset`、`limit`、`agent_id` 經 Gateway 保留。
+- 3000 端到端（digirunner 模式，虛構企劃「星光科學營」，真實 Modal Qwen）：`documents/knowledge` 200（166 秒，含 GPU 冷啟動，Gateway 未逾時）→ `documents/compile` 422 → 補 8 個場地容量後 200 → `experiments` → `agent-runs`（流程內自動一次，以及 Agent 分頁 `camp`＋座位＋分隊指派，含 `/agents`、`/events` 分頁）→ `studies`，全部成功；`/api/insights` AI 分析亦完成。
+- 實測發現的後端辨識問題（已回報 A 組）：Qwen 會把部分活動名稱轉成簡體（「时段一A关」）並截掉「3vs4」等小隊編號，導致「從活動名稱帶入小隊」帶不到；「報到人員」被填成場地「中廊」。
 
 ## 連線路徑
 
@@ -45,16 +48,19 @@ GATEWAY_TARGET_URL=http://host.docker.internal:8000 npm run export:gateway
 | GET、POST | `/api/v1/projects` | 專案 |
 | POST | `/api/v1/experiments` | 建立非同步實驗 |
 | GET | `/api/v1/experiments/{experiment_id}` | 查詢實驗；digiRunner 匯入時顯示 `{p}` |
-| POST | `/api/v1/agent-runs` | 建立 Agent 世界執行（**待註冊**） |
-| GET | `/api/v1/agent-runs/{run_id}` | Agent 世界狀態與摘要（**待註冊**） |
-| GET | `/api/v1/agent-runs/{run_id}/events` | 逐筆事件；查詢參數 `offset`、`limit`、`agent_id`（**待註冊**） |
-| GET | `/api/v1/agent-runs/{run_id}/agents` | 每位 Agent 最終狀態；查詢參數 `offset`、`limit`（**待註冊**） |
-| POST | `/api/v1/studies` | 建立情境研究（**待註冊**） |
-| GET | `/api/v1/studies/{run_id}` | 情境研究狀態與報告（**待註冊**） |
+| POST | `/api/v1/agent-runs` | 建立 Agent 世界執行 |
+| GET | `/api/v1/agent-runs/{run_id}` | Agent 世界狀態與摘要 |
+| GET | `/api/v1/agent-runs/{run_id}/events` | 逐筆事件；查詢參數 `offset`、`limit`、`agent_id` |
+| GET | `/api/v1/agent-runs/{run_id}/agents` | 每位 Agent 最終狀態；查詢參數 `offset`、`limit` |
+| POST | `/api/v1/studies` | 建立情境研究 |
+| GET | `/api/v1/studies/{run_id}` | 情境研究狀態與報告 |
+| POST | `/api/v1/documents/knowledge` | 企劃書 → 知識庫（multipart，呼叫 LLM） |
+| POST | `/api/v1/documents/compile` | 知識庫 → EventSimIR（multipart） |
 
-這六條代理已要求驗證、啟用，並授權專用群組。重新匯入時仍須另行確認啟用與群組設定。管理台帳號不作為 Next.js 的 API 憑證。
+這十四條代理已要求驗證、啟用，並授權專用群組。重新匯入時仍須另行確認啟用與群組設定。管理台帳號不作為 Next.js 的 API 憑證。
 
-Annie 分支另有 `POST /api/v1/documents/knowledge` 與 `POST /api/v1/documents/compile`，目前運行中的後端 main 沒有這兩條路徑。應在後端完成整合後，重新從實際 OpenAPI 匯入，並驗證 multipart、20 MB 上限與長請求；不能用起始版後端宣稱完整上傳流程已經通過 Gateway。
+
+文件 API 的 multipart、20 MB 上限與長請求（LLM 冷啟動）需以實際上傳驗收，結果見下方 12-04 端到端紀錄。
 
 ## 前端設定
 
@@ -87,7 +93,7 @@ node --env-file=.env.local --experimental-strip-types scripts/check-gateway.mjs 
 node --env-file=.env.local --experimental-strip-types scripts/check-gateway.mjs --agent-run --study
 ```
 
-標示「待註冊」的六條路徑要在 digiRunner 管理台從後端最新 `/openapi.json` 匯入，並與既有路徑相同設定驗證、啟用與授權專用群組；`events`、`agents` 必須確認查詢參數有轉送到上游。後端需先執行 migration `0002`（`simulation_runs` 資料表）。
+新增路徑要在 digiRunner 管理台從後端最新 `/openapi.json` 匯入（`npm run export:gateway`；`.gateway/` 是隱藏資料夾，檔案選擇視窗看不到時先複製到可見位置），並與既有路徑相同設定驗證、啟用與授權專用群組；`events`、`agents` 必須確認查詢參數有轉送到上游。後端需先執行 migration `0002`（`simulation_runs` 資料表）。
 
 單元測試只驗證路由選擇、前綴保留、憑證隔離及設定缺漏時的拒絕行為；**不代表真實 Gateway 已通過驗收**。Smoke test 會呼叫實際 Gateway，檢查 Health、模型、Demo 與非同步結果。
 
