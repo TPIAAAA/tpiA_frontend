@@ -2,7 +2,7 @@
 
 ## 後端基準
 
-此版依 `TPIAAAA/tpiA_backend` 的 `Annie` 分支（`a9c861b`）設計。`main` 起始版缺少 `documents/knowledge` 與 `documents/compile`，不可用於完整上傳流程。後端 `/openapi.json` 為 HTTP 契約來源。
+此版依 `TPIAAAA/tpiA_backend` 的 `Annie` 分支（`9e8c5ac`）設計。`main` 起始版缺少 `documents/knowledge` 與 `documents/compile`，不可用於完整上傳流程。後端 `/openapi.json` 為 HTTP 契約來源。
 
 所有瀏覽器請求先送同源 Next.js 伺服器。伺服器使用 `BACKEND_API_URL` 連到 FastAPI，因此瀏覽器不需要直接存取 Docker 網路，LLM 金鑰亦不會傳入瀏覽器。
 
@@ -37,6 +37,16 @@ KnowledgeBase 包含 `overview`、`timeline`、`human_resources`、`venues`、`e
 成功後以 `{ model: ir, seed: 42 }` 送 `POST /api/v1/experiments`，用回傳 ID 輪詢 `GET /api/v1/experiments/{id}`，直到 `DONE` 或 `FAILED`。沒有進度百分比、取消任務 API 或事件推播，前端據實顯示狀態。
 
 模擬事件重播只對應可識別的活動 ID；重複名稱依後端 `HHMM_名稱` 規則配對。沒有匹配結果則顯示原訂時程並提示。`delays_min` 顯示後端模擬的開始延誤，與 AI 風險估算分開呈現。
+
+## Agent 世界與情境研究
+
+兩者比照 Experiment：`POST` 回 202 與 ID，前端以共用的 `pollJob`（`lib/jobs.ts`）輪詢到 `DONE` 或 `FAILED`。參數錯誤在建立時回 422。
+
+- `POST /api/v1/agent-runs`：`{ model, seed, population, population_overrides, schedule, seats, generate_archetypes | archetypes }`。營隊要帶 `population: "camp"`，否則預設 `conference` 會讓許多人提早離開。小隊人數以 `population_overrides.group_size_weights`、分隊指派以 `population_overrides.roles.participant.behavior_params.group_assignments` 傳入。`generate_archetypes` 會在背景呼叫 Qwen（冷啟動可能數分鐘，前端輪詢上限 30 分鐘），完成後把 `result.archetypes.set` 存在頁面上，供「重播」時以 `archetypes` 傳回，不再呼叫 LLM。
+- `GET /agent-runs/{id}` 回摘要（`activities`、`activity_stats`、`joined`、`completed`、`leave_reasons`、`archetypes`、`warnings`）；`/agents`、`/events` 為分頁（`items`、`total`、`offset`、`limit`），每位 Agent 有 `role`、`behavior`、`group_id`、`profile`。未完成時回 409。
+- `POST /api/v1/studies`：`{ model, seed, replications }`；`GET /studies/{id}` 的 `result` 含 `scenarios[].kpi`、`vs_baseline`、`risks[]`（頻率、平均延誤、因果候選鏈、反事實重跑）、`optimization.proposals` 與 `limitations`。
+
+風險頁把 AI 定性分析與 `/studies` 的量化結果並列，標明來源，不互相混算。
 
 ## 設定與限制
 

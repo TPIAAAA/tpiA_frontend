@@ -87,6 +87,12 @@ test("knowledge rate limits keep 429 and the Retry-After header", async () => {
   assert.equal(response.headers.get("retry-after"), "3600");
   assert.match((await response.json()).detail, /3600 秒/);
 });
+test("agent-run paging keeps offset, limit and agent_id through the proxy", async () => {
+  const response = await fetch("http://127.0.0.1:3102/api/backend/agent-runs/run-1/events?offset=50&limit=50&agent_id=P-001&evil=1");
+  assert.equal(response.status, 200);
+  assert.equal(requests.at(-1).url, "/gateway/api/v1/agent-runs/run-1/events?offset=50&limit=50&agent_id=P-001");
+  assert.equal(requests.at(-1).method, "GET");
+});
 test("Gateway denies stay 403 without exposing the service credential", async () => {
   const response = await fetch("http://127.0.0.1:3102/api/backend/experiments/denied");
   assert.equal(response.status, 403);

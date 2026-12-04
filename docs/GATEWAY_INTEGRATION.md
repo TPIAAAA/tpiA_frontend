@@ -38,6 +38,12 @@ GATEWAY_TARGET_URL=http://host.docker.internal:8000 npm run export:gateway
 | GET、POST | `/api/v1/projects` | 專案 |
 | POST | `/api/v1/experiments` | 建立非同步實驗 |
 | GET | `/api/v1/experiments/{experiment_id}` | 查詢實驗；digiRunner 匯入時顯示 `{p}` |
+| POST | `/api/v1/agent-runs` | 建立 Agent 世界執行（**待註冊**） |
+| GET | `/api/v1/agent-runs/{run_id}` | Agent 世界狀態與摘要（**待註冊**） |
+| GET | `/api/v1/agent-runs/{run_id}/events` | 逐筆事件；查詢參數 `offset`、`limit`、`agent_id`（**待註冊**） |
+| GET | `/api/v1/agent-runs/{run_id}/agents` | 每位 Agent 最終狀態；查詢參數 `offset`、`limit`（**待註冊**） |
+| POST | `/api/v1/studies` | 建立情境研究（**待註冊**） |
+| GET | `/api/v1/studies/{run_id}` | 情境研究狀態與報告（**待註冊**） |
 
 這六條代理已要求驗證、啟用，並授權專用群組。重新匯入時仍須另行確認啟用與群組設定。管理台帳號不作為 Next.js 的 API 憑證。
 
@@ -70,7 +76,11 @@ npm run test:proxy
 node --env-file=.env.local --experimental-strip-types scripts/check-gateway.mjs
 # 以下額外測試 POST Demo，以及建立一筆實驗並輪詢；會新增開發資料庫紀錄
 node --env-file=.env.local --experimental-strip-types scripts/check-gateway.mjs --run-demo --experiment
+# 新端點註冊後：Agent 世界（含分頁查詢參數是否被 Gateway 保留）與情境研究；同樣會新增資料庫紀錄
+node --env-file=.env.local --experimental-strip-types scripts/check-gateway.mjs --agent-run --study
 ```
+
+標示「待註冊」的六條路徑要在 digiRunner 管理台從後端最新 `/openapi.json` 匯入，並與既有路徑相同設定驗證、啟用與授權專用群組；`events`、`agents` 必須確認查詢參數有轉送到上游。後端需先執行 migration `0002`（`simulation_runs` 資料表）。
 
 單元測試只驗證路由選擇、前綴保留、憑證隔離及設定缺漏時的拒絕行為；**不代表真實 Gateway 已通過驗收**。Smoke test 會呼叫實際 Gateway，檢查 Health、模型、Demo 與非同步結果。
 

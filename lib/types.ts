@@ -111,6 +111,8 @@ export interface EventModel {
     duration_min: number;
     resource_id?: string | null;
     depends_on: string[];
+    /** 可壓縮活動（例如休息）最短可縮到幾分鐘；null 代表不可壓縮（ADR-009）。 */
+    min_duration_min?: number | null;
   }[];
   agents: { role: string; count: number; behavior_modules: string[] }[];
 }
@@ -157,4 +159,182 @@ export interface Compilation {
     rationale: string | null;
   }[];
   warnings: CompilationIssue[];
+  /** 編譯報告：來源對照、事實、假設與問題（結構由後端 build_report 決定）。 */
+  report?: Record<string, unknown>;
 }
+
+/** 三種背景工作（Experiment、Agent 世界、情境研究）共用的狀態。 */
+export type JobStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED";
+export interface SimulationRun<Result> {
+  id: string;
+  kind: "agent_world" | "study";
+  status: JobStatus;
+  seed: number;
+  params: Record<string, unknown>;
+  created_at: string;
+  finished_at: string | null;
+  error: string | null;
+  result: Result | null;
+}
+export interface Page<T> {
+  total: number;
+  offset: number;
+  limit: number;
+  items: T[];
+}
+
+// ---------------------------------------------------------------- Agent 世界
+export type PopulationPreset =
+  | "conference"
+  | "camp"
+  | "accompanying_children"
+  | "mobility_assistance"
+  | "campus_open_day";
+export interface Archetype {
+  label: string;
+  goals: string[];
+  interests: string[];
+}
+export interface ArchetypeSet {
+  version: string;
+  event: string;
+  choices: string[];
+  model: string | null;
+  archetypes: Record<string, Archetype[]>;
+}
+export interface AgentRunParams {
+  population?: PopulationPreset;
+  population_overrides?: Record<string, unknown> | null;
+  schedule?: "engine" | "agents";
+  seats?: Record<string, number>;
+  service_activities?: string[] | null;
+  grant_late_required?: boolean;
+  generate_archetypes?: {
+    event?: string | null;
+    counts?: Record<string, number> | null;
+    choices?: string[] | null;
+  } | null;
+  archetypes?: ArchetypeSet | null;
+}
+export interface ActivityStats {
+  kind: "service" | "session" | string;
+  attendance: number;
+  max_queue: number;
+  max_overflow: number;
+  mean_service_wait_min: number | null;
+  speaker_overrun_min: number | null;
+}
+export interface AgentWorldSummary {
+  schema_version: string;
+  agent_count: number;
+  event_count: number;
+  activities: SimulationResult;
+  joined: Record<string, number>;
+  completed: Record<string, number>;
+  leave_reasons: Record<string, number>;
+  rejected: Record<string, number>;
+  activity_stats: Record<string, ActivityStats>;
+  late_granted: Record<string, number>;
+  dispatches: number;
+  lead_in_min: number;
+  warnings: string[];
+  note: string;
+  /** 有用人物原型時才有。 */
+  archetypes?: {
+    generated: boolean;
+    sha256: string;
+    set: ArchetypeSet;
+    llm: { model: string | null; calls: unknown[] } | null;
+  };
+}
+export interface AgentEvent {
+  sequence: number;
+  /** 原本議程的時間；提早到的人可能是負數。 */
+  sim_time_min: number;
+  agent_id: string;
+  action: string;
+  target: string | null;
+  reason: string | null;
+  accepted: boolean;
+}
+export interface AgentFinalState {
+  agent_id: string;
+  location: string | null;
+  active_goal: string | null;
+  status: string;
+  beliefs: Record<string, unknown>;
+  role: string;
+  behavior: string;
+  group_id: string | null;
+  profile?: { role: string; goals: string[]; archetype: string | null };
+}
+export type AgentRun = SimulationRun<AgentWorldSummary>;
+
+// ---------------------------------------------------------------- 情境研究
+export interface StudyParams {
+  replications?: number;
+  sigma?: number;
+  low?: number;
+  high?: number;
+  constraints?: Record<string, unknown> | null;
+  goals?: Record<string, unknown> | null;
+}
+export interface KpiStats {
+  mean: number;
+  ci_low: number;
+  ci_high: number;
+  sd: number;
+  p50: number;
+  p95: number;
+}
+export interface KpiDiff {
+  mean_diff: number;
+  ci_low: number;
+  ci_high: number;
+  share_lower: number;
+}
+export type KpiName =
+  "makespan_min" | "total_delay_min" | "max_delay_min" | "delayed_activities";
+export interface StudyScenario {
+  name: string;
+  seed: number;
+  overrides: Record<string, unknown>;
+  injected_events: Record<string, unknown>[];
+  kpi: Record<KpiName, KpiStats>;
+  mean_utilization: Record<string, number>;
+  vs_baseline: Record<KpiName, KpiDiff> | null;
+}
+export interface StudyRisk {
+  risk_type: "SCHEDULE_DELAY" | "DEPENDENCY_PROPAGATION" | string;
+  activity_id: string;
+  cause_id: string | null;
+  frequency: number;
+  mean_delay_min: number;
+  candidate_chain: string[];
+  counterfactual_reduction_min: number | null;
+  counterfactual_supported: boolean | null;
+  run_index: number;
+  supporting_event_ids: number[];
+  assumption_notes: string[];
+}
+export interface ImprovementProposal {
+  changes: { resource_capacity_deltas?: Record<string, number> };
+  estimated_cost: number | null;
+  validation: Record<KpiName, KpiDiff>;
+  assumption_notes: string[];
+}
+export interface StudyReport {
+  schema_version: string;
+  seed: number;
+  replications: number;
+  duration_noise: Record<string, unknown>;
+  scenarios: StudyScenario[];
+  risks: StudyRisk[];
+  optimization: {
+    constraints: Record<string, unknown>;
+    goals: Record<string, unknown>;
+    proposals: ImprovementProposal[];
+  };
+  limitations: string[];
+}
+export type Study = SimulationRun<StudyReport>;

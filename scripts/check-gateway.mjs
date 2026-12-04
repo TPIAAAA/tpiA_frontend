@@ -34,6 +34,40 @@ try {
     assert.equal(experiment.result.completed_activities, model.activities.length);
     console.log("PASS Gateway asynchronous experiment + parameterized result URL");
   }
+  // 新端點：Agent 世界（含分頁查詢參數）與情境研究。Gateway 要先手動註冊這六條路徑。
+  async function waitFor(path, job, attempts = 120) {
+    for (let attempt = 0; attempt < attempts && ["PENDING", "RUNNING"].includes(job.status); attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      job = (await request(`${path}/${encodeURIComponent(job.id)}`)).data;
+    }
+    return job;
+  }
+  if (process.argv.includes("--agent-run")) {
+    const created = await request("agent-runs", { model, seed: 42, population: "conference" });
+    assert.equal(created.response.status, 202);
+    const run = await waitFor("agent-runs", created.data);
+    assert.equal(run.status, "DONE", `Agent run did not complete: ${run.error ?? run.status}`);
+    assert.ok(run.result.agent_count > 0);
+    const id = encodeURIComponent(run.id);
+    const agents = (await request(`agent-runs/${id}/agents?offset=1&limit=2`)).data;
+    assert.equal(agents.offset, 1, "Gateway dropped the offset query parameter");
+    assert.equal(agents.limit, 2, "Gateway dropped the limit query parameter");
+    assert.ok(agents.items.length <= 2 && agents.total === run.result.agent_count);
+    const agentId = agents.items[0]?.agent_id;
+    const events = (await request(`agent-runs/${id}/events?limit=5&agent_id=${encodeURIComponent(agentId)}`)).data;
+    assert.equal(events.limit, 5);
+    assert.ok(events.items.every(event => event.agent_id === agentId), "Gateway dropped the agent_id filter");
+    console.log("PASS Gateway agent run + paged agents/events with query parameters");
+  }
+  if (process.argv.includes("--study")) {
+    const created = await request("studies", { model, seed: 42, replications: 5 });
+    assert.equal(created.response.status, 202);
+    const study = await waitFor("studies", created.data);
+    assert.equal(study.status, "DONE", `Study did not complete: ${study.error ?? study.status}`);
+    assert.ok(Array.isArray(study.result.scenarios) && study.result.scenarios.length > 0);
+    assert.ok(Array.isArray(study.result.risks));
+    console.log("PASS Gateway scenario study");
+  }
 } catch (error) {
   console.error("FAIL", error.message);
   process.exitCode = 1;

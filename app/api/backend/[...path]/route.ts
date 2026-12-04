@@ -6,27 +6,18 @@ import {
 } from "../../../../lib/server-api";
 import { UpstreamConfigurationError } from "../../../../lib/upstream-config";
 import { randomUUID } from "node:crypto";
+import { allowedMethods, forwardedQuery } from "../../../../lib/proxy-routes";
 
 export const runtime = "nodejs";
 export const maxDuration = 1200;
 const MAX_FILE = 20 * 1024 * 1024;
-const routes: Record<string, string[]> = {
-  health: ["GET"],
-  "models/demo": ["GET"],
-  "simulations/demo/run": ["POST"],
-  "documents/knowledge": ["POST"],
-  "documents/compile": ["POST"],
-  experiments: ["POST"],
-};
 async function proxy(
   request: Request,
   context: { params: Promise<{ path: string[] }> },
 ) {
   const { path } = await context.params;
   const endpoint = path.join("/");
-  const allowed =
-    routes[endpoint] ||
-    (/^experiments\/[a-zA-Z0-9-]+$/.test(endpoint) ? ["GET"] : []);
+  const allowed = allowedMethods(endpoint);
   if (!allowed.includes(request.method))
     return errorResponse("找不到這項服務。", 404);
   let body: FormData | string | undefined;
@@ -58,7 +49,7 @@ async function proxy(
       }
     }
     const response = await requestUpstream(
-      `${config.baseUrl}/api/v1/${endpoint}`,
+      `${config.baseUrl}/api/v1/${endpoint}${forwardedQuery(endpoint, new URL(request.url).searchParams)}`,
       { method: request.method, body, headers, signal },
     );
     console.info(JSON.stringify({

@@ -44,8 +44,10 @@ AI 模型初次啟動與分析可能需要數分鐘。分析失敗可單獨重�
 - `POST /api/insights` 是此 repository 新增的伺服器端 AI 分類與逐事件風險分析入口。
 - `POST /api/backend/documents/compile` 代理後端編譯端點，接受使用者確認的 `assumptions`。
 - `POST /api/backend/experiments`、`GET /api/backend/experiments/{id}` 建立及查詢模擬。
+- `POST /api/backend/agent-runs`、`GET /api/backend/agent-runs/{id}`、`/events`、`/agents` 建立及查詢 Agent 世界；分頁只轉送 `offset`、`limit`、`agent_id`。
+- `POST /api/backend/studies`、`GET /api/backend/studies/{id}` 建立及查詢情境研究（Monte Carlo、風險、最佳化）。
 
-Annie 的 Agent 世界、Monte Carlo 研究、RiskAnalyzer 與最佳化尚未提供 HTTP API，此版透過 Modal 產生 AI 建議，透過現有 Experiment API 取得活動／資源模擬。AI 建議不能視為已校準的發生機率，風險延誤不能直接加總為活動總延誤。模擬結果仍受後端 EventSimIR 與 WorldEngine 的能力限制。
+「Agent 現場模擬」分頁可選人口類型（`camp`、`conference` 等）、排程模式、小隊人數、各活動座位上限與指派小隊（`group_assignments`），人物原型可不使用、重播上次結果或由 Qwen 產生。「風險與應對」分頁把兩種風險並列：AI 定性分析（`/api/insights` 直接呼叫 Modal）與模擬量化分析（後端 `/studies`）。AI 建議不能視為已校準的發生機率，風險延誤不能直接加總為活動總延誤；模擬結果仍受後端 EventSimIR、Agent 參數未校準等限制。
 
 活動知識庫與分析結果只保存在目前頁面記憶體中，重新整理需重新上傳。後端目前也沒有保存知識庫與文件的 API。
 

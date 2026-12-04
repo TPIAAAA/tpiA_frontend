@@ -32,10 +32,13 @@ import type {
   KnowledgeResponse,
   SourceStatus,
 } from "../lib/types";
+import { JobTimeoutError, pollJob } from "../lib/jobs";
+import { AgentRunPanel } from "./agent-run-panel";
+import { StudyPanel } from "./study-panel";
 
 type Phase =
   "idle" | "knowledge" | "insights" | "compile" | "pending" | "running";
-type Page = "overview" | "flow" | "risks" | "event" | "delays";
+type Page = "overview" | "flow" | "risks" | "agents" | "event" | "delays";
 const phaseLabels: Record<Phase, string> = {
   idle: "",
   knowledge: "AI 正在閱讀企劃，整理時間、場地與人員",
@@ -105,20 +108,6 @@ function RiskCard({ risk }: { risk: AIRisk }) {
     </article>
   );
 }
-function pause(ms: number, signal: AbortSignal) {
-  return new Promise<void>((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      reject(new DOMException("Cancelled", "AbortError"));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", abort);
-      resolve();
-    }, ms);
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-  });
-}
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [knowledge, setKnowledge] = useState<KnowledgeResponse | null>(null);
@@ -139,6 +128,7 @@ export default function Home() {
   const [page, setPage] = useState<Page>("overview");
   const [selected, setSelected] = useState(0);
   const [returnPage, setReturnPage] = useState<Page>("flow");
+  const [riskView, setRiskView] = useState<"ai" | "study">("ai");
   const [step, setStep] = useState(0);
   const [flowDone, setFlowDone] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -283,17 +273,21 @@ export default function Home() {
       : "處理暫時無法完成，請稍後重試。";
   }
   async function pollExperiment(initial: Experiment, signal: AbortSignal) {
-    let next = initial;
-    const deadline = Date.now() + 10 * 60 * 1000;
-    while (next.status === "PENDING" || next.status === "RUNNING") {
-      if (Date.now() > deadline)
+    let next: Experiment;
+    try {
+      next = await pollJob(initial, getExperiment, {
+        signal,
+        onUpdate: (job) => {
+          setExperiment(job);
+          if (job.status === "PENDING" || job.status === "RUNNING")
+            setPhase(job.status === "PENDING" ? "pending" : "running");
+        },
+      });
+    } catch (problem) {
+      if (problem instanceof JobTimeoutError)
         throw new Error("模擬仍在處理中，稍後可按「查詢模擬結果」接續查詢。");
-      setExperiment(next);
-      setPhase(next.status === "PENDING" ? "pending" : "running");
-      await pause(1500, signal);
-      next = await getExperiment(next.id, signal);
+      throw problem;
     }
-    setExperiment(next);
     if (next.status === "FAILED")
       throw new Error(next.error || "模擬執行失敗，請確認活動資料後重試。");
     if (!next.result) throw new Error("模擬已結束但尚無結果，請重新查詢。");
@@ -611,6 +605,7 @@ export default function Home() {
                   ["overview", "活動總整理"],
                   ["flow", "當日流程與時程"],
                   ["risks", "風險與應對"],
+                  ["agents", "Agent 現場模擬"],
                 ] as const
               ).map(([name, title]) => (
                 <button
@@ -1034,6 +1029,36 @@ export default function Home() {
               </>
             )}
             {page === "risks" && (
+              <nav className="tabs sub-tabs" aria-label="風險來源">
+                <button
+                  aria-pressed={riskView === "ai"}
+                  onClick={() => setRiskView("ai")}
+                >
+                  AI 定性分析
+                </button>
+                <button
+                  aria-pressed={riskView === "study"}
+                  onClick={() => setRiskView("study")}
+                >
+                  模擬量化分析
+                </button>
+              </nav>
+            )}
+            {/* 兩個模擬面板一直掛載，切換分頁時保留執行中的工作與結果。 */}
+            <div hidden={!(page === "risks" && riskView === "study")}>
+              <StudyPanel
+                key={compilation?.model_hash || "none"}
+                model={compilation?.ir ?? null}
+              />
+            </div>
+            <div hidden={page !== "agents"}>
+              <AgentRunPanel
+                key={compilation?.model_hash || "none"}
+                model={compilation?.ir ?? null}
+                eventName={kb.title}
+              />
+            </div>
+            {page === "risks" && riskView === "ai" && (
               <section>
                 <div className="section-heading">
                   <div>

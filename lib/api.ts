@@ -1,10 +1,17 @@
 import type {
+  AgentEvent,
+  AgentFinalState,
+  AgentRun,
+  AgentRunParams,
   Analysis,
   Assumption,
   Compilation,
   Experiment,
   KnowledgeResponse,
   EventModel,
+  Page,
+  Study,
+  StudyParams,
 } from "./types";
 import { parseRetryAfter, waitText } from "./retry";
 export { waitText };
@@ -122,4 +129,78 @@ export function runDemo() {
 }
 export function checkHealth() {
   return requestJson<{ status: string }>("/api/backend/health");
+}
+
+// ---------------------------------------------------------------- Agent 世界
+const SEED = 42;
+function postJson<T>(path: string, body: unknown, signal: AbortSignal) {
+  return requestJson<T>(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+function query(params: Record<string, string | number | null | undefined>) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params))
+    if (value !== null && value !== undefined && value !== "")
+      search.set(key, String(value));
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+export function createAgentRun(
+  model: EventModel,
+  params: AgentRunParams,
+  signal: AbortSignal,
+) {
+  return postJson<AgentRun>(
+    "/api/backend/agent-runs",
+    { model, seed: SEED, ...params },
+    signal,
+  );
+}
+export function getAgentRun(id: string, signal: AbortSignal) {
+  return requestJson<AgentRun>(
+    `/api/backend/agent-runs/${encodeURIComponent(id)}`,
+    { signal },
+  );
+}
+export function getAgentRunEvents(
+  id: string,
+  page: { offset?: number; limit?: number; agent_id?: string | null },
+  signal: AbortSignal,
+) {
+  return requestJson<Page<AgentEvent>>(
+    `/api/backend/agent-runs/${encodeURIComponent(id)}/events${query(page)}`,
+    { signal },
+  );
+}
+export function getAgentRunAgents(
+  id: string,
+  page: { offset?: number; limit?: number },
+  signal: AbortSignal,
+) {
+  return requestJson<Page<AgentFinalState>>(
+    `/api/backend/agent-runs/${encodeURIComponent(id)}/agents${query(page)}`,
+    { signal },
+  );
+}
+
+// ---------------------------------------------------------------- 情境研究
+export function createStudy(
+  model: EventModel,
+  params: StudyParams,
+  signal: AbortSignal,
+) {
+  return postJson<Study>(
+    "/api/backend/studies",
+    { model, seed: SEED, ...params },
+    signal,
+  );
+}
+export function getStudy(id: string, signal: AbortSignal) {
+  return requestJson<Study>(`/api/backend/studies/${encodeURIComponent(id)}`, {
+    signal,
+  });
 }
