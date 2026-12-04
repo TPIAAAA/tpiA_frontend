@@ -137,6 +137,41 @@ export interface Experiment {
   result: SimulationResult | null;
   error: string | null;
 }
+// Agent world (POST /api/v1/agent-runs): every participant and staff member is
+// an agent generated from a population preset, so their traits change the result.
+export const POPULATION_PRESETS = {
+  camp: "營隊（學員幾乎全程參加）",
+  conference: "研討會／講座（以一般成年人為主）",
+  campus_open_day: "校園開放日（學生、親子、行動不便者混合）",
+  accompanying_children: "帶小孩同行（步行較慢、3～4 人一起）",
+  mobility_assistance: "需要行動協助（步行較慢、有人陪同）",
+} as const;
+export type PopulationPreset = keyof typeof POPULATION_PRESETS;
+export interface AgentActivityStats {
+  kind: string;
+  attendance: number;
+  max_queue: number;
+  max_overflow: number;
+  speaker_overrun_min: number;
+  mean_service_wait_min: number | null;
+}
+export interface AgentRunResult {
+  activities: SimulationResult;
+  agent_count: number;
+  joined: Record<string, number>;
+  completed: Record<string, number>;
+  leave_reasons: Record<string, number>;
+  activity_stats: Record<string, AgentActivityStats>;
+  warnings: string[];
+  note: string;
+}
+export interface AgentRun {
+  id: string;
+  status: "PENDING" | "RUNNING" | "DONE" | "FAILED";
+  seed: number;
+  error: string | null;
+  result: AgentRunResult | null;
+}
 export interface CompilationIssue {
   field_path: string;
   code: string;

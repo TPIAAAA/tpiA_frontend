@@ -17,6 +17,7 @@ const routes: Record<string, string[]> = {
   "documents/knowledge": ["POST"],
   "documents/compile": ["POST"],
   experiments: ["POST"],
+  "agent-runs": ["POST"],
 };
 async function proxy(
   request: Request,
@@ -26,7 +27,7 @@ async function proxy(
   const endpoint = path.join("/");
   const allowed =
     routes[endpoint] ||
-    (/^experiments\/[a-zA-Z0-9-]+$/.test(endpoint) ? ["GET"] : []);
+    (/^(experiments|agent-runs)\/[a-zA-Z0-9-]+$/.test(endpoint) ? ["GET"] : []);
   if (!allowed.includes(request.method))
     return errorResponse("找不到這項服務。", 404);
   let body: FormData | string | undefined;

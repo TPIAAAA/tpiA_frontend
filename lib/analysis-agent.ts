@@ -1,5 +1,10 @@
 import "server-only";
-import type { Analysis, EventInsight, KnowledgeBase } from "./types";
+import type {
+  Analysis,
+  EventInsight,
+  KnowledgeBase,
+  TimelineEvent,
+} from "./types";
 
 const text = { type: "string" };
 const nullableText = { type: ["string", "null"] };
@@ -293,41 +298,47 @@ export async function runAnalysis(
       signal,
     ),
   );
-  const events: EventInsight[] = [];
   // Keep calls small for the team's Qwen model and preserve the original timeline indices.
-  for (let index = 0; index < kb.timeline.length; index += 3) {
-    const batch = kb.timeline
-      .slice(index, index + 3)
-      .map((event, offset) => ({ ...event, timeline_index: index + offset }));
-    const response = await generate(
-      batchSchema,
-      "activity_event_risks",
-      {
-        task: "逐一整理這批事件的內容、需用資源、可能突發狀況、應對方式及條件式延誤區間。只分析指定 timeline_index，不得增減事件。每個事件選擇 1–2 項最重要風險，描述精簡具體。",
-        activity: {
-          title: kb.title,
-          category: summary.category,
-          overview,
-          human_resources: people,
-        },
-        events: batch,
-        equipment: sourcedItems(kb.equipment),
-        constraints: sourcedItems(kb.constraints),
-        contingency: sourcedItems(kb.contingency),
-        timeline_notes: sourcedItems(kb.timeline_notes),
-        document_risks: kb.risks,
-        data_issues: kb.data_issues,
-        required_data: kb.required_data,
-      },
-      signal,
+  // Batches only depend on the summary, so send them together: the vLLM server on Modal
+  // serves up to 32 requests at once, and total time becomes roughly the slowest batch.
+  const batches: (TimelineEvent & { timeline_index: number })[][] = [];
+  for (let index = 0; index < kb.timeline.length; index += 3)
+    batches.push(
+      kb.timeline
+        .slice(index, index + 3)
+        .map((event, offset) => ({ ...event, timeline_index: index + offset })),
     );
-    events.push(
-      ...verifyEvents(
+  const results = await Promise.all(
+    batches.map(async (batch) => {
+      const response = await generate(
+        batchSchema,
+        "activity_event_risks",
+        {
+          task: "逐一整理這批事件的內容、需用資源、可能突發狀況、應對方式及條件式延誤區間。只分析指定 timeline_index，不得增減事件。每個事件選擇 1–2 項最重要風險，描述精簡具體。",
+          activity: {
+            title: kb.title,
+            category: summary.category,
+            overview,
+            human_resources: people,
+          },
+          events: batch,
+          equipment: sourcedItems(kb.equipment),
+          constraints: sourcedItems(kb.constraints),
+          contingency: sourcedItems(kb.contingency),
+          timeline_notes: sourcedItems(kb.timeline_notes),
+          document_risks: kb.risks,
+          data_issues: kb.data_issues,
+          required_data: kb.required_data,
+        },
+        signal,
+      );
+      return verifyEvents(
         response,
         batch.map((event) => event.timeline_index),
-      ),
-    );
-  }
+      );
+    }),
+  );
+  const events: EventInsight[] = results.flat();
   return {
     ...summary,
     events: events.sort((a, b) => a.timeline_index - b.timeline_index),
