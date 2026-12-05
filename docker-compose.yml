@@ -1,10 +1,21 @@
 name: plan2sim-frontend
 services:
   web:
-    build:
-      context: .
-      args:
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
+    build: .
+    environment:
+      API_TRANSPORT: ${API_TRANSPORT:-direct}
+      DIGIRUNNER_BASE_URL: ${DIGIRUNNER_BASE_URL:-}
+      DIGIRUNNER_AUTH_HEADER: ${DIGIRUNNER_AUTH_HEADER:-Authorization}
+      DIGIRUNNER_AUTH_VALUE: ${DIGIRUNNER_AUTH_VALUE:-}
+      BACKEND_API_URL: ${BACKEND_API_URL:-}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://host.docker.internal:8000}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      # 示範模式：設成 fixtures 底下的資料夾（例如 my_plan-gemini），企劃辨識一律回傳這份結果。
+      PLAN2SIM_FIXTURE: ${PLAN2SIM_FIXTURE:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:3000:3000"
     restart: unless-stopped
