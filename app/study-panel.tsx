@@ -46,6 +46,13 @@ export function scenarioTitle(scenario: Pick<StudyScenario, "name" | "injected_e
   if (add) return `「${add[1]}」多一個可同時使用的名額`;
   return scenario.name;
 }
+/** 後端時間沒有時區時視為 UTC，轉成台灣時間顯示。 */
+function utcTime(value: string) {
+  const time = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
+  return Number.isNaN(time.getTime())
+    ? value
+    : time.toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false });
+}
 function diffText(diff: KpiDiff | undefined) {
   if (!diff) return "—";
   const sign = diff.mean_diff > 0 ? "+" : "";
@@ -55,9 +62,19 @@ function riskScore(risk: StudyRisk) {
   return risk.frequency * risk.mean_delay_min;
 }
 
-export function StudyPanel({ model }: { model: EventModel | null }) {
-  const [replications, setReplications] = useState("200");
-  const [study, setStudy] = useState<Study | null>(null);
+export function StudyPanel({
+  model,
+  saved,
+}: {
+  model: EventModel | null;
+  /** 示範模式：先顯示 Gemini 那次跑好的研究結果。 */
+  saved?: Study | null;
+}) {
+  const [replications, setReplications] = useState(
+    String(saved?.result?.replications ?? 200),
+  );
+  const [study, setStudy] = useState<Study | null>(saved ?? null);
+  const showingSaved = !!saved && study === saved;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showAllRisks, setShowAllRisks] = useState(false);
@@ -131,7 +148,9 @@ export function StudyPanel({ model }: { model: EventModel | null }) {
             </p>
           </div>
           <span className="tag">
-            {study?.status === "DONE"
+            {showingSaved
+              ? "Gemini 跑好的結果"
+              : study?.status === "DONE"
               ? "研究完成"
               : study?.status === "FAILED"
                 ? "研究失敗"
@@ -160,6 +179,14 @@ export function StudyPanel({ model }: { model: EventModel | null }) {
             <button onClick={() => run(study)}>查詢結果</button>
           )}
         </div>
+        {showingSaved && saved && (
+          <p className="notice warm section-space">
+            目前顯示的是 Gemini 那次跑好的結果（
+            {utcTime(saved.created_at)}，每個情境{" "}
+            {saved.result?.replications} 次）。按「重新研究」會用目前的後端即時重算；後端在
+            12-04 加入「休息時間可吸收延誤」的規則，重算的延誤會比這份少。
+          </p>
+        )}
         {error && (
           <p className="simulation-error" role="alert">
             {error}

@@ -7,6 +7,8 @@ import { errorResponse, upstreamSignal } from "../../../lib/server-api";
 export const runtime = "nodejs";
 export const maxDuration = 1200;
 export async function POST(request: Request) {
+  if (process.env.PLAN2SIM_FIXTURE?.trim())
+    return errorResponse("示範模式不呼叫 AI 分析，風險請看模擬量化分析。", 409);
   try {
     const body = await request.text();
     if (body.length > 1_000_000)

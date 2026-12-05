@@ -8,6 +8,9 @@ const REPEAT_MS = 4 * 60 * 1000; // the GPU stays up 5 minutes after a request
 let lastWake = 0;
 
 export async function POST() {
+  // 示範模式不呼叫 AI，也就不需要叫醒 GPU。
+  if (process.env.PLAN2SIM_FIXTURE?.trim())
+    return Response.json({ started: false, fixture: true });
   const base = process.env.LLM_BASE_URL?.replace(/\/$/, "");
   const key = process.env.LLM_API_KEY;
   if (!base || !key) return Response.json({ started: false }, { status: 503 });

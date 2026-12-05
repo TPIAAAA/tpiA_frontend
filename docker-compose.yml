@@ -12,6 +12,8 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct}
+      # 示範模式：設成 fixtures 底下的資料夾（例如 my_plan-gemini），企劃辨識一律回傳這份結果。
+      PLAN2SIM_FIXTURE: ${PLAN2SIM_FIXTURE:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

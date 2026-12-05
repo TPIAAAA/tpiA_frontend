@@ -72,6 +72,8 @@ export interface KnowledgeResponse {
     prompt_version: string;
     calls: Record<string, unknown>[];
   };
+  /** 示範模式（PLAN2SIM_FIXTURE）才有：不論上傳什麼檔案，都使用預先產生的結果。 */
+  fixture?: PlanFixture;
 }
 export interface AIRisk {
   title: string;
@@ -345,3 +347,45 @@ export interface StudyReport {
   limitations: string[];
 }
 export type Study = SimulationRun<StudyReport>;
+
+// ---------------------------------------------------------------- 示範模式
+/** 屬性的抽樣方式（後端 population 的 provenance）。 */
+export interface AttributeProvenance {
+  distribution: string;
+  params?: Record<string, unknown>;
+  calibrated?: boolean;
+  clip?: number[];
+  note?: string;
+  depends_on?: string[];
+  group_member_corr?: number;
+}
+export interface AgentProfile {
+  agent_id: string;
+  role: string;
+  goals: string[];
+  attributes: Record<string, unknown> & {
+    archetype?: { label: string; model?: string | null };
+    provenance?: Record<string, AttributeProvenance>;
+  };
+}
+export interface PlanFixture {
+  /** fixtures/ 底下的資料夾名稱。 */
+  name: string;
+  /** 補值用的假設（含依據），編譯時一起送出。 */
+  assumptions: Assumption[];
+  /** Agent 模擬的參數（人口、座位、小隊指派、人物原型）。 */
+  agent_params: AgentRunParams;
+  /** 用同一組參數與 seed 產生的每位 Agent 設定檔。 */
+  profiles: {
+    note: string;
+    seed: number;
+    archetypes_model: string | null;
+    profiles: AgentProfile[];
+  };
+  /** Gemini 那次跑好的結果（只有摘要，沒有逐位 Agent 的明細）。 */
+  results: {
+    note: string;
+    agent_run: AgentRun;
+    study: Study;
+  };
+}

@@ -154,18 +154,6 @@ a {
   align-items: center;
   gap: 20px;
 }
-.brand span {
-  font-weight: 400;
-  font-size: 0.85rem;
-  letter-spacing: 0;
-  border-left: 1px solid var(--line);
-  padding-left: 20px;
-  color: var(--muted);
-}
-.header-note {
-  font-size: 0.8rem;
-  color: var(--muted);
-}
 main {
   max-width: 1160px;
   padding: 36px 24px 20px;
@@ -185,11 +173,25 @@ main {
   align-items: center;
   margin-bottom: 30px;
 }
+.upload-section h1 {
+  font-size: clamp(2.3rem, 4.8vw, 3.6rem);
+  line-height: 1.15;
+}
+.hero-subtitle {
+  color: var(--wine);
+  font-size: clamp(1.1rem, 1.8vw, 1.4rem);
+  font-weight: 600;
+  margin-top: 2px;
+}
 .lead {
   color: var(--muted);
-  font-size: 1rem;
+  font-size: 0.85rem;
   margin-top: 14px;
-  max-width: 600px;
+}
+@media (min-width: 900px) {
+  .lead {
+    white-space: nowrap;
+  }
 }
 .upload-card {
   background: var(--surface);
@@ -672,6 +674,26 @@ button.text-button {
 }
 .back {
   margin: 3px 0 10px;
+}
+button.back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 0 12px;
+  padding: 0.55rem 1.1rem 0.55rem 0.9rem;
+  background: var(--rose);
+  border: 1px solid #cdaab9;
+  color: var(--wine-dark);
+  font-weight: 600;
+}
+button.back-button span {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+button.back-button:hover:not(:disabled) {
+  background: var(--wine);
+  border-color: var(--wine);
+  color: #fff9fb;
 }
 .event-heading {
   display: flex;
@@ -1257,9 +1279,6 @@ footer {
     grid-template-columns: 1fr;
     gap: 23px;
   }
-  .header-note {
-    display: none;
-  }
   .flow-layout {
     grid-template-columns: 1fr;
   }
@@ -1289,13 +1308,6 @@ footer {
   }
   .appbar {
     padding: 14px 16px;
-  }
-  .brand span {
-    font-size: 0.75rem;
-    padding-left: 12px;
-  }
-  .brand {
-    gap: 12px;
   }
   .facts-grid {
     grid-template-columns: 1fr;
@@ -1433,4 +1445,61 @@ footer {
 }
 .agent-warnings {
   color: #8a5300;
+}
+/* 示範模式提示與 Agent 設定檔 */
+.message.fixture-note {
+  display: block;
+  background: var(--rose);
+  color: var(--wine-dark);
+  border: 1px solid #e3c9d4;
+  line-height: 1.6;
+}
+.fixture-note strong {
+  margin-right: 10px;
+}
+.archetype-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.archetype-grid h4 span {
+  font-weight: 400;
+  margin-left: 2px;
+}
+.archetype-grid ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+.profile-filters {
+  flex-wrap: wrap;
+  margin: 10px 0 14px;
+}
+.profile-filters input {
+  flex: 1 1 240px;
+}
+.profile-detail > td {
+  background: var(--background);
+  padding: 10px 12px 14px;
+}
+.profile-card table {
+  font-size: 0.85rem;
+}
+.profile-card small {
+  display: block;
+}
+@media (max-width: 760px) {
+  .archetype-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.table-scroll td button {
+  white-space: nowrap;
+}
+.notice.same {
+  background: var(--rose);
+  color: var(--wine-dark);
+  border-radius: 9px;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  margin-bottom: 14px;
 }

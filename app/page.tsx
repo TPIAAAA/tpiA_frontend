@@ -37,10 +37,12 @@ import type {
   AgentRun,
   AgentRunResult,
   EventModel,
+  PlanFixture,
   PopulationPreset,
 } from "../lib/types";
 import { JobTimeoutError, pollJob } from "../lib/jobs";
 import { POPULATION_PRESETS } from "../lib/types";
+import { AgentProfilesPanel } from "./agent-profiles-panel";
 import { AgentRunPanel } from "./agent-run-panel";
 import { StudyPanel } from "./study-panel";
 
@@ -52,7 +54,14 @@ type Phase =
   | "pending"
   | "running"
   | "agents";
-type Page = "overview" | "flow" | "risks" | "agents" | "event" | "delays";
+type Page =
+  | "overview"
+  | "flow"
+  | "risks"
+  | "agents"
+  | "profiles"
+  | "event"
+  | "delays";
 const phaseLabels: Record<Phase, string> = {
   idle: "",
   knowledge: "AI 正在閱讀企劃，整理時間、場地與人員",
@@ -192,6 +201,8 @@ export default function Home() {
   const busy = phase !== "idle";
   const coolingDown = retryAt !== null && retryLeft > 0;
   const kb = knowledge?.knowledge_base;
+  // 示範模式只用 Gemini 跑好的內容，不呼叫 AI（Qwen）。
+  const noAI = !!knowledge?.fixture;
   const roles = kb?.roles ?? [];
   const downgraded = knowledge?.verification?.downgraded_to_unverified ?? [];
   const agentResult = agentRun?.status === "DONE" ? agentRun.result : null;
@@ -360,14 +371,18 @@ export default function Home() {
     model: EventModel,
     chosen: PopulationPreset,
     signal: AbortSignal,
+    fixture: PlanFixture | undefined,
   ) {
     setAgentError("");
     setPhase("agents");
     try {
       // schedule "agents": queues and speaker overruns can push activities later.
+      // 示範模式沿用預先產生 Agent 設定檔時的參數，模擬中的 Agent 才會和設定檔一致。
       const created = await createAgentRun(
         model,
-        { population: chosen, schedule: "agents" },
+        fixture
+          ? { ...fixture.agent_params, population: chosen }
+          : { population: chosen, schedule: "agents" },
         signal,
       );
       let run;
@@ -395,7 +410,7 @@ export default function Home() {
     if (!compilation || busy) return;
     const operation = startOperation();
     try {
-      await runAgents(compilation.ir, next, operation.signal);
+      await runAgents(compilation.ir, next, operation.signal, knowledge?.fixture);
     } finally {
       if (controller.current === operation) setPhase("idle");
     }
@@ -414,9 +429,12 @@ export default function Home() {
       const task = await createExperiment(compiled.ir, signal);
       setExperiment(task);
       await pollExperiment(task, signal);
-      const chosen = population ?? guessPopulation(data.knowledge_base.title);
+      const chosen =
+        population ??
+        data.fixture?.agent_params.population ??
+        guessPopulation(data.knowledge_base.title);
       setPopulation(chosen);
-      await runAgents(compiled.ir, chosen, signal);
+      await runAgents(compiled.ir, chosen, signal, data.fixture);
     } catch (problem) {
       if (signal.aborted) throw problem;
       if (
@@ -467,14 +485,21 @@ export default function Home() {
       setKnowledge(data);
       setStep(0);
       setFlowDone(false);
-      setPhase("insights");
-      try {
-        setAnalysis(await analyzeKnowledge(data, operation.signal));
-      } catch (problem) {
-        if (operation.signal.aborted) throw problem;
-        setAiError(reportError(problem));
+      // 示範模式只用 Gemini 跑好的內容，不呼叫 AI（Qwen）分析；風險直接看模擬量化分析。
+      if (data.fixture) setRiskView("study");
+      else {
+        setPhase("insights");
+        try {
+          setAnalysis(await analyzeKnowledge(data, operation.signal));
+        } catch (problem) {
+          if (operation.signal.aborted) throw problem;
+          setAiError(reportError(problem));
+        }
       }
-      await simulate(data, [], operation.signal);
+      // 示範模式：補值用預先準備的假設（含依據），直接編譯。
+      const preset = data.fixture?.assumptions ?? [];
+      setConfirmedAssumptions(preset);
+      await simulate(data, preset, operation.signal);
     } catch (problem) {
       if (operation.signal.aborted) return;
       if (
@@ -563,15 +588,14 @@ export default function Home() {
     <div className="app-shell">
       <header className="appbar">
         <a className="brand" href="/">
-          Plan2Sim<span>活動規劃與風險分析</span>
+          Plan2Sim
         </a>
-        <span className="header-note">讓企劃成為看得懂的行動安排</span>
       </header>
       <main>
         <section className="upload-section">
           <div>
-            <p className="eyebrow">從你的活動企劃開始</p>
-            <h1>上傳企劃，先看見現場的可能。</h1>
+            <h1>Plan2Sim</h1>
+            <p className="hero-subtitle">活動規劃與風險分析</p>
             <p className="lead">
               AI
               幫你整理活動種類與流程，逐項找出所需資源、可能風險與延誤，再用模擬確認時程。
@@ -646,7 +670,7 @@ export default function Home() {
                   ◷
                 </span>
                 <h3>提前掌握延誤</h3>
-                <p>區分 AI 風險估算與模擬結果，沿著時間理解影響。</p>
+                <p>區分 AI 風險與模擬結果，沿著時間理解影響。</p>
               </article>
             </div>
           </section>
@@ -665,9 +689,22 @@ export default function Home() {
               </div>
               <span className="tag">
                 {analysis?.category ||
-                  (phase === "insights" ? "活動類別分析中" : "活動類別待分析")}
+                  (noAI
+                    ? "示範資料"
+                    : phase === "insights"
+                      ? "活動類別分析中"
+                      : "活動類別待分析")}
               </span>
             </section>
+            {knowledge.fixture && (
+              <div className="message fixture-note" role="note">
+                <strong>示範模式</strong>
+                不論上傳哪份檔案，都使用「{kb.title}」預先用{" "}
+                {knowledge.llm?.model || "Gemini"}{" "}
+                辨識的結果（已人工核對）與 {knowledge.fixture.assumptions.length}{" "}
+                項補值假設，不呼叫 AI（Qwen）。時程與 Agent 由後端即時模擬，情境研究顯示 Gemini 跑好的結果。
+              </div>
+            )}
             <div className="facts-grid">
               <div>
                 <span>活動日期與時間</span>
@@ -693,7 +730,9 @@ export default function Home() {
                 <small>
                   {analysis
                     ? `${allRisks.length} 項 AI 風險提醒`
-                    : "風險分析尚未完成"}
+                    : noAI
+                      ? "風險見模擬量化分析"
+                      : "風險分析尚未完成"}
                 </small>
               </div>
             </div>
@@ -715,6 +754,7 @@ export default function Home() {
                   ["flow", "當日流程與時程"],
                   ["risks", "風險與應對"],
                   ["agents", "Agent 現場模擬"],
+                  ["profiles", "Agent 名單與設定檔"],
                 ] as const
               ).map(([name, title]) => (
                 <button
@@ -1036,7 +1076,9 @@ export default function Home() {
                           {info?.description ||
                             (analysis
                               ? "AI 沒有整理這一段的內容。"
-                              : "AI 分析完成後顯示這一段的內容。")}
+                              : noAI
+                                ? "示範模式不呼叫 AI，沒有這一段的內容整理。"
+                                : "AI 分析完成後顯示這一段的內容。")}
                         </p>
                         <h4 className="stage-subhead">
                           可能風險與應對
@@ -1068,7 +1110,9 @@ export default function Home() {
                           <p className="muted">
                             {analysis
                               ? "AI 未列出這個事件的風險。"
-                              : "AI 風險分析尚未完成。"}
+                              : noAI
+                                ? "示範模式不呼叫 AI；風險請看「風險與應對」的模擬量化分析。"
+                                : "AI 風險分析尚未完成。"}
                           </p>
                         )}
                         <button
@@ -1162,6 +1206,7 @@ export default function Home() {
               <StudyPanel
                 key={compilation?.model_hash || "none"}
                 model={compilation?.ir ?? null}
+                saved={knowledge?.fixture?.results.study ?? null}
               />
             </div>
             <div hidden={page !== "agents"}>
@@ -1169,8 +1214,17 @@ export default function Home() {
                 key={compilation?.model_hash || "none"}
                 model={compilation?.ir ?? null}
                 eventName={kb.title}
+                preset={knowledge.fixture?.agent_params ?? null}
+                initialRun={agentRun}
+                savedRun={knowledge.fixture?.results.agent_run ?? null}
               />
             </div>
+            {page === "profiles" && (
+              <AgentProfilesPanel
+                fixture={knowledge.fixture ?? null}
+                run={agentRun}
+              />
+            )}
             {page === "risks" && riskView === "ai" && (
               <section>
                 <div className="section-heading">
@@ -1183,7 +1237,14 @@ export default function Home() {
                   </div>
                   <span className="tag">AI 分析</span>
                 </div>
-                {!analysis ? (
+                {!analysis && noAI ? (
+                  <div className="panel">
+                    <p>示範模式不呼叫 AI（Qwen），風險以模擬結果為準。</p>
+                    <button onClick={() => setRiskView("study")}>
+                      看模擬量化分析
+                    </button>
+                  </div>
+                ) : !analysis ? (
                   <div className="panel">
                     <p>風險分析尚未完成。</p>
                     <button disabled={busy} onClick={retryAI}>
@@ -1314,9 +1375,10 @@ export default function Home() {
             {page === "event" && selectedEvent && (
               <>
                 <button
-                  className="text-button back"
+                  className="back-button"
                   onClick={() => setPage(returnPage)}
                 >
+                  <span aria-hidden="true">←</span>
                   {returnPage === "risks"
                     ? "返回風險與應對"
                     : returnPage === "delays"
@@ -1349,7 +1411,10 @@ export default function Home() {
                 <section className="panel">
                   <h4>這個事件要完成什麼？</h4>
                   <p className="event-description">
-                    {insight?.description || "AI 尚未完成這一段的內容整理。"}
+                    {insight?.description ||
+                      (noAI
+                        ? "示範模式不呼叫 AI，沒有這一段的內容整理。"
+                        : "AI 尚未完成這一段的內容整理。")}
                   </p>
                   <div className="event-meta">
                     <span>
@@ -1388,7 +1453,11 @@ export default function Home() {
                         <p className="muted">這一段尚無明確的資源清單。</p>
                       )
                     ) : (
-                      <p className="muted">待 AI 逐事件分析完成後顯示。</p>
+                      <p className="muted">
+                        {noAI
+                          ? "示範模式不呼叫 AI，沒有逐事件的資源整理。"
+                          : "待 AI 逐事件分析完成後顯示。"}
+                      </p>
                     )}
                   </section>
                   <section className="panel">

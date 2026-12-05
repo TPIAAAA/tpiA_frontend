@@ -7,6 +7,7 @@ import {
 import { UpstreamConfigurationError } from "../../../../lib/upstream-config";
 import { randomUUID } from "node:crypto";
 import { allowedMethods, forwardedQuery } from "../../../../lib/proxy-routes";
+import { fixtureName, loadFixture } from "../../../../lib/fixture";
 
 export const runtime = "nodejs";
 export const maxDuration = 1200;
@@ -37,6 +38,28 @@ async function proxy(
         const file = form.get("file");
         if (!(file instanceof File) || !file.size || file.size > MAX_FILE)
           return errorResponse("請提供 20 MB 以內的非空白檔案。", 400);
+        if (endpoint === "documents/knowledge") {
+          let fixture;
+          try {
+            const name = fixtureName();
+            fixture = name ? await loadFixture(name) : null;
+          } catch (error) {
+            console.error(JSON.stringify({ event: "plan2sim.api.fixture_error", requestId, error: String(error) }));
+            return errorResponse("示範資料讀取失敗，請管理者確認 PLAN2SIM_FIXTURE 與 fixtures 資料夾。", 500);
+          }
+          if (fixture) {
+            console.info(JSON.stringify({
+              event: "plan2sim.api.fixture", requestId, endpoint, fixture: fixture.fixture?.name, ignoredFile: file.name,
+            }));
+            return Response.json(fixture, {
+              headers: {
+                "Cache-Control": "no-store",
+                "X-Request-ID": requestId,
+                "X-Plan2Sim-Upstream": "fixture",
+              },
+            });
+          }
+        }
         body = new FormData();
         body.set("file", file, file.name);
         if (endpoint.endsWith("compile"))

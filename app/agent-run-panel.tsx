@@ -12,6 +12,7 @@ import type {
   AgentFinalState,
   AgentRun,
   AgentRunParams,
+  AgentRunResult,
   ArchetypeSet,
   EventModel,
   Page,
@@ -55,6 +56,21 @@ export function teamsFromName(name: string): number[] {
   const match = /(\d+)\s*vs\s*(\d+)/i.exec(name);
   return match ? [Number(match[1]), Number(match[2])] : [];
 }
+/** 依 key 排序後序列化，比對兩次模擬結果用。 */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+      .join(",")}}`;
+  return JSON.stringify(value);
+}
+/** 模擬結果是否相同（不比人物原型的中繼資料與說明文字）。 */
+export function sameResult(a: AgentRunResult, b: AgentRunResult) {
+  const strip = ({ archetypes: _a, note: _n, ...rest }: AgentRunResult) => rest;
+  return canonical(strip(a)) === canonical(strip(b));
+}
 function parseTeams(text: string): (number | string)[] {
   return text
     .split(/[,，、\s]+/)
@@ -63,25 +79,61 @@ function parseTeams(text: string): (number | string)[] {
     .map((part) => (/^\d+$/.test(part) ? Number(part) : part));
 }
 
+/** 把 AgentRunParams 轉回表單欄位（示範模式預先帶入設定用）。 */
+function formFromParams(params: AgentRunParams | null | undefined) {
+  const overrides = (params?.population_overrides ?? {}) as {
+    group_size_weights?: Record<string, number>;
+    roles?: {
+      participant?: {
+        behavior_params?: { group_assignments?: Record<string, (number | string)[]> };
+      };
+    };
+  };
+  const sizes = Object.keys(overrides.group_size_weights ?? {});
+  const assignments =
+    overrides.roles?.participant?.behavior_params?.group_assignments ?? {};
+  return {
+    groupSize: sizes.length === 1 ? sizes[0] : "",
+    seats: Object.fromEntries(
+      Object.entries(params?.seats ?? {}).map(([id, n]) => [id, String(n)]),
+    ),
+    teams: Object.fromEntries(
+      Object.entries(assignments).map(([id, list]) => [id, list.join(", ")]),
+    ),
+  };
+}
+
 export function AgentRunPanel({
   model,
   eventName,
+  preset,
+  initialRun,
+  savedRun,
 }: {
   model: EventModel | null;
   eventName: string;
+  /** 預先帶入的設定（示範模式）。 */
+  preset?: AgentRunParams | null;
+  /** 上傳時已經跑完的 Agent 模擬；還沒自己跑過時直接顯示它。 */
+  initialRun?: AgentRun | null;
+  /** 示範模式：Gemini 那次跑好的結果，用來比對。 */
+  savedRun?: AgentRun | null;
 }) {
+  const initial = formFromParams(preset);
   const [population, setPopulation] = useState<PopulationPreset>(
-    /營/.test(eventName) ? "camp" : "conference",
+    preset?.population ?? (/營/.test(eventName) ? "camp" : "conference"),
   );
-  const [schedule, setSchedule] = useState<"engine" | "agents">("engine");
-  const [groupSize, setGroupSize] = useState("");
-  const [seats, setSeats] = useState<Record<string, string>>({});
-  const [teams, setTeams] = useState<Record<string, string>>({});
+  const [schedule, setSchedule] = useState<"engine" | "agents">(
+    preset?.schedule ?? "engine",
+  );
+  const [groupSize, setGroupSize] = useState(initial.groupSize);
+  const [seats, setSeats] = useState<Record<string, string>>(initial.seats);
+  const [teams, setTeams] = useState<Record<string, string>>(initial.teams);
   const [archetypeMode, setArchetypeMode] = useState<
     "none" | "reuse" | "generate"
-  >("none");
+  >(preset?.archetypes ? "reuse" : "none");
   const [savedArchetypes, setSavedArchetypes] = useState<ArchetypeSet | null>(
-    null,
+    preset?.archetypes ?? null,
   );
   const [run, setRun] = useState<AgentRun | null>(null);
   const [error, setError] = useState("");
@@ -91,6 +143,18 @@ export function AgentRunPanel({
   const [eventAgent, setEventAgent] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  // 上傳時跑完的模擬直接帶進來，不用再按一次。
+  useEffect(() => {
+    if (initialRun?.status !== "DONE" || run || busy) return;
+    setRun(initialRun);
+    const signal = start();
+    Promise.all([
+      loadAgents(initialRun.id, 0, signal),
+      loadEvents(initialRun.id, 0, null, signal),
+    ]).catch((problem) => {
+      if (!signal.aborted) setError((problem as Error).message);
+    });
+  }, [initialRun?.id, initialRun?.status]);
 
   if (!model)
     return (
@@ -254,6 +318,8 @@ export function AgentRunPanel({
   }
 
   const result = run?.status === "DONE" ? run.result : null;
+  const sameAsSaved =
+    result && savedRun?.result ? sameResult(result, savedRun.result) : null;
   const leaveTotal = result
     ? Object.values(result.leave_reasons).reduce((a, b) => a + b, 0)
     : 0;
@@ -336,16 +402,19 @@ export function AgentRunPanel({
                 disabled={busy || !savedArchetypes}
                 onChange={() => setArchetypeMode("reuse")}
               />
-              重播上次產生的原型{!savedArchetypes && "（尚無）"}
+              {preset?.archetypes && savedArchetypes === preset.archetypes
+                ? "使用示範資料的人物原型"
+                : "重播上次產生的原型"}
+              {!savedArchetypes && "（尚無）"}
             </label>
             <label className="radio">
               <input
                 type="radio"
                 checked={archetypeMode === "generate"}
-                disabled={busy}
+                disabled={busy || !!preset}
                 onChange={() => setArchetypeMode("generate")}
               />
-              由 Qwen 產生（冷啟動可能要數分鐘）
+              由 Qwen 產生{preset ? "（示範模式不使用）" : "（冷啟動可能要數分鐘）"}
             </label>
           </fieldset>
         </div>
@@ -423,6 +492,13 @@ export function AgentRunPanel({
       {result && run && (
         <>
           <section className="panel section-space">
+            {sameAsSaved !== null && (
+              <p className={`notice ${sameAsSaved ? "same" : "warm"}`}>
+                {sameAsSaved
+                  ? "這次後端即時模擬的結果，和 Gemini 那次跑好的結果完全相同。"
+                  : "這次的設定或後端版本和 Gemini 那次不同，結果有差異。"}
+              </p>
+            )}
             <div className="stat-row">
               <div>
                 <span>模擬人數</span>
