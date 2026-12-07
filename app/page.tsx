@@ -39,12 +39,13 @@ import type {
   EventModel,
   PlanFixture,
   PopulationPreset,
+  StudyRisk,
 } from "../lib/types";
 import { JobTimeoutError, pollJob } from "../lib/jobs";
 import { POPULATION_PRESETS } from "../lib/types";
 import { AgentProfilesPanel } from "./agent-profiles-panel";
 import { AgentRunPanel } from "./agent-run-panel";
-import { StudyPanel } from "./study-panel";
+import { StudyPanel, StudyRiskCard, riskScore } from "./study-panel";
 
 type Phase =
   | "idle"
@@ -203,6 +204,16 @@ export default function Home() {
   const kb = knowledge?.knowledge_base;
   // 示範模式只用 Gemini 跑好的內容，不呼叫 AI（Qwen）。
   const noAI = !!knowledge?.fixture;
+  // 示範模式各事件的風險來自已跑好的情境研究（依「頻率 × 平均延誤」排序）。
+  const savedStudy = knowledge?.fixture?.results.study.result ?? null;
+  const simRisksFor = (index: number): StudyRisk[] => {
+    const event = kb?.timeline[index];
+    const id = event && compilation ? matchedActivity(event, compilation)?.id : null;
+    if (!savedStudy || !id) return [];
+    return savedStudy.risks
+      .filter((risk) => risk.activity_id === id)
+      .sort((a, b) => riskScore(b) - riskScore(a));
+  };
   const roles = kb?.roles ?? [];
   const downgraded = knowledge?.verification?.downgraded_to_unverified ?? [];
   const agentResult = agentRun?.status === "DONE" ? agentRun.result : null;
@@ -687,24 +698,13 @@ export default function Home() {
                   來源 · {knowledge.source.file_name}
                 </p>
               </div>
-              <span className="tag">
-                {analysis?.category ||
-                  (noAI
-                    ? "示範資料"
-                    : phase === "insights"
-                      ? "活動類別分析中"
-                      : "活動類別待分析")}
-              </span>
+              {!noAI && (
+                <span className="tag">
+                  {analysis?.category ||
+                    (phase === "insights" ? "活動類別分析中" : "活動類別待分析")}
+                </span>
+              )}
             </section>
-            {knowledge.fixture && (
-              <div className="message fixture-note" role="note">
-                <strong>示範模式</strong>
-                不論上傳哪份檔案，都使用「{kb.title}」預先用{" "}
-                {knowledge.llm?.model || "Gemini"}{" "}
-                辨識的結果（已人工核對）與 {knowledge.fixture.assumptions.length}{" "}
-                項補值假設，不呼叫 AI（Qwen）。時程與 Agent 由後端即時模擬，情境研究顯示 Gemini 跑好的結果。
-              </div>
-            )}
             <div className="facts-grid">
               <div>
                 <span>活動日期與時間</span>
@@ -730,8 +730,8 @@ export default function Home() {
                 <small>
                   {analysis
                     ? `${allRisks.length} 項 AI 風險提醒`
-                    : noAI
-                      ? "風險見模擬量化分析"
+                    : savedStudy
+                      ? `${savedStudy.risks.length} 項模擬延誤風險`
                       : "風險分析尚未完成"}
                 </small>
               </div>
@@ -1072,14 +1072,33 @@ export default function Home() {
                           場地 · {event.venue || event.location_detail || "待確認"}
                           {"　"}負責 · {event.responsible || "待確認"}
                         </p>
-                        <p className="stage-description">
-                          {info?.description ||
-                            (analysis
-                              ? "AI 沒有整理這一段的內容。"
-                              : noAI
-                                ? "示範模式不呼叫 AI，沒有這一段的內容整理。"
+                        {!(noAI && !info) && (
+                          <p className="stage-description">
+                            {info?.description ||
+                              (analysis
+                                ? "AI 沒有整理這一段的內容。"
                                 : "AI 分析完成後顯示這一段的內容。")}
-                        </p>
+                          </p>
+                        )}
+                        {noAI ? (
+                          <>
+                            <h4 className="stage-subhead">
+                              模擬找出的延誤風險（{simRisksFor(stepIndex).length} 項）
+                            </h4>
+                            {simRisksFor(stepIndex).length ? (
+                              <div className="risk-list stage-sim-risks">
+                                {simRisksFor(stepIndex)
+                                  .slice(0, 2)
+                                  .map((risk, riskIndex) => (
+                                    <StudyRiskCard key={riskIndex} risk={risk} inEvent />
+                                  ))}
+                              </div>
+                            ) : (
+                              <p className="muted">模擬中這個事件沒有明顯的延誤風險。</p>
+                            )}
+                          </>
+                        ) : (
+                          <>
                         <h4 className="stage-subhead">
                           可能風險與應對
                           {info ? `（${info.risks.length} 項）` : ""}
@@ -1110,10 +1129,10 @@ export default function Home() {
                           <p className="muted">
                             {analysis
                               ? "AI 未列出這個事件的風險。"
-                              : noAI
-                                ? "示範模式不呼叫 AI；風險請看「風險與應對」的模擬量化分析。"
-                                : "AI 風險分析尚未完成。"}
+                              : "AI 風險分析尚未完成。"}
                           </p>
+                        )}
+                          </>
                         )}
                         <button
                           className="stage-detail"
@@ -1158,7 +1177,11 @@ export default function Home() {
                               </p>
                               <div className="day-tags">
                                 <span className="tag warm">
-                                  {info ? `${info.risks.length} 項風險` : "風險待分析"}
+                                  {noAI
+                                    ? `${simRisksFor(index).length} 項模擬風險`
+                                    : info
+                                      ? `${info.risks.length} 項風險`
+                                      : "風險待分析"}
                                 </span>
                                 {delay !== undefined && (
                                   <span className="tag">
@@ -1166,13 +1189,21 @@ export default function Home() {
                                       ? "模擬未開始"
                                       : delay > 0
                                         ? `模擬延誤 ${number(delay)} 分鐘`
-                                        : "模擬準時開始"}
+                                        : noAI
+                                          ? "照原訂時長準時開始"
+                                          : "模擬準時開始"}
                                   </span>
                                 )}
                               </div>
                               {info?.risks[0] && (
                                 <p className="day-risk">
                                   最需注意：{info.risks[0].title}
+                                </p>
+                              )}
+                              {noAI && simRisksFor(index)[0] && (
+                                <p className="day-risk">
+                                  最需注意：{Math.round(simRisksFor(index)[0].frequency * 100)}%
+                                  的模擬延誤，平均 {number(simRisksFor(index)[0].mean_delay_min)} 分鐘
                                 </p>
                               )}
                             </div>
@@ -1185,7 +1216,7 @@ export default function Home() {
                 )}
               </>
             )}
-            {page === "risks" && (
+            {page === "risks" && !noAI && (
               <nav className="tabs sub-tabs" aria-label="風險來源">
                 <button
                   aria-pressed={riskView === "ai"}
@@ -1216,7 +1247,6 @@ export default function Home() {
                 eventName={kb.title}
                 preset={knowledge.fixture?.agent_params ?? null}
                 initialRun={agentRun}
-                savedRun={knowledge.fixture?.results.agent_run ?? null}
               />
             </div>
             {page === "profiles" && (
@@ -1225,7 +1255,7 @@ export default function Home() {
                 run={agentRun}
               />
             )}
-            {page === "risks" && riskView === "ai" && (
+            {page === "risks" && riskView === "ai" && !noAI && (
               <section>
                 <div className="section-heading">
                   <div>
@@ -1237,14 +1267,7 @@ export default function Home() {
                   </div>
                   <span className="tag">AI 分析</span>
                 </div>
-                {!analysis && noAI ? (
-                  <div className="panel">
-                    <p>示範模式不呼叫 AI（Qwen），風險以模擬結果為準。</p>
-                    <button onClick={() => setRiskView("study")}>
-                      看模擬量化分析
-                    </button>
-                  </div>
-                ) : !analysis ? (
+                {!analysis ? (
                   <div className="panel">
                     <p>風險分析尚未完成。</p>
                     <button disabled={busy} onClick={retryAI}>
@@ -1292,7 +1315,8 @@ export default function Home() {
                   <div>
                     <h3>延誤詳情</h3>
                     <p className="muted">
-                      延誤＝模擬開始時間減去原訂開始時間，由後端依活動先後順序與場地容量計算；與 AI 風險的延誤估算不同。
+                      延誤＝模擬開始時間減去原訂開始時間，由後端依活動先後順序與場地容量計算
+                      {noAI ? "。" : "；與 AI 風險的延誤估算不同。"}
                     </p>
                   </div>
                   <span className="tag">後端模擬</span>
@@ -1409,13 +1433,16 @@ export default function Home() {
                   )}
                 </div>
                 <section className="panel">
-                  <h4>這個事件要完成什麼？</h4>
-                  <p className="event-description">
-                    {insight?.description ||
-                      (noAI
-                        ? "示範模式不呼叫 AI，沒有這一段的內容整理。"
-                        : "AI 尚未完成這一段的內容整理。")}
-                  </p>
+                  {noAI && !insight ? (
+                    <h4>事件資訊</h4>
+                  ) : (
+                    <>
+                      <h4>這個事件要完成什麼？</h4>
+                      <p className="event-description">
+                        {insight?.description || "AI 尚未完成這一段的內容整理。"}
+                      </p>
+                    </>
+                  )}
                   <div className="event-meta">
                     <span>
                       場地 ·{" "}
@@ -1431,7 +1458,8 @@ export default function Home() {
                     </p>
                   )}
                 </section>
-                <div className="two-column section-space">
+                <div className={noAI ? "section-space" : "two-column section-space"}>
+                  {!noAI && (
                   <section className="panel">
                     <h4>需要準備哪些資源？</h4>
                     {insight ? (
@@ -1453,16 +1481,15 @@ export default function Home() {
                         <p className="muted">這一段尚無明確的資源清單。</p>
                       )
                     ) : (
-                      <p className="muted">
-                        {noAI
-                          ? "示範模式不呼叫 AI，沒有逐事件的資源整理。"
-                          : "待 AI 逐事件分析完成後顯示。"}
-                      </p>
+                      <p className="muted">待 AI 逐事件分析完成後顯示。</p>
                     )}
                   </section>
+                  )}
                   <section className="panel">
                     <h4>時程會受到什麼影響？</h4>
-                    <p className="muted">AI 估算與模擬計算分別呈現。</p>
+                    <p className="muted">
+                      {noAI ? "依後端模擬計算。" : "AI 估算與模擬計算分別呈現。"}
+                    </p>
                     <div className="timing-result">
                       <span>後端模擬的開始延誤</span>
                       <strong>
@@ -1485,6 +1512,28 @@ export default function Home() {
                     ) : null}
                   </section>
                 </div>
+                {noAI ? (
+                <section className="panel section-space">
+                  <div className="section-heading">
+                    <div>
+                      <h4>模擬找出的延誤風險</h4>
+                      <p className="muted">
+                        後端把整天模擬多次（每次活動時長隨機變化）找出的延誤；頻率是模型條件下的結果，不是真實機率。
+                      </p>
+                    </div>
+                    <span className="tag">模擬分析</span>
+                  </div>
+                  {simRisksFor(selected).length ? (
+                    <div className="risk-list">
+                      {simRisksFor(selected).map((risk, index) => (
+                        <StudyRiskCard key={index} risk={risk} inEvent />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted">模擬中這個事件沒有明顯的延誤風險。</p>
+                  )}
+                </section>
+                ) : (
                 <section className="panel section-space">
                   <div className="section-heading">
                     <div>
@@ -1503,6 +1552,7 @@ export default function Home() {
                     <p>分析尚未完成，可重試 AI 分析。</p>
                   )}
                 </section>
+                )}
                 <div className="event-navigation">
                   <button
                     disabled={selected === 0}

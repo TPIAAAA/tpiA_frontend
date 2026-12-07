@@ -1446,17 +1446,7 @@ footer {
 .agent-warnings {
   color: #8a5300;
 }
-/* 示範模式提示與 Agent 設定檔 */
-.message.fixture-note {
-  display: block;
-  background: var(--rose);
-  color: var(--wine-dark);
-  border: 1px solid #e3c9d4;
-  line-height: 1.6;
-}
-.fixture-note strong {
-  margin-right: 10px;
-}
+/* Agent 設定檔 */
 .archetype-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -1495,11 +1485,6 @@ footer {
 .table-scroll td button {
   white-space: nowrap;
 }
-.notice.same {
-  background: var(--rose);
-  color: var(--wine-dark);
-  border-radius: 9px;
-  padding: 10px 14px;
-  font-size: 0.85rem;
-  margin-bottom: 14px;
+.stage-sim-risks {
+  margin-top: 8px;
 }

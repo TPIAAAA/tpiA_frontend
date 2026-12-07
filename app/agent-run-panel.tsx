@@ -12,7 +12,6 @@ import type {
   AgentFinalState,
   AgentRun,
   AgentRunParams,
-  AgentRunResult,
   ArchetypeSet,
   EventModel,
   Page,
@@ -56,21 +55,6 @@ export function teamsFromName(name: string): number[] {
   const match = /(\d+)\s*vs\s*(\d+)/i.exec(name);
   return match ? [Number(match[1]), Number(match[2])] : [];
 }
-/** 依 key 排序後序列化，比對兩次模擬結果用。 */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object")
-    return `{${Object.keys(value)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
-      .join(",")}}`;
-  return JSON.stringify(value);
-}
-/** 模擬結果是否相同（不比人物原型的中繼資料與說明文字）。 */
-export function sameResult(a: AgentRunResult, b: AgentRunResult) {
-  const strip = ({ archetypes: _a, note: _n, ...rest }: AgentRunResult) => rest;
-  return canonical(strip(a)) === canonical(strip(b));
-}
 function parseTeams(text: string): (number | string)[] {
   return text
     .split(/[,，、\s]+/)
@@ -108,7 +92,6 @@ export function AgentRunPanel({
   eventName,
   preset,
   initialRun,
-  savedRun,
 }: {
   model: EventModel | null;
   eventName: string;
@@ -116,8 +99,6 @@ export function AgentRunPanel({
   preset?: AgentRunParams | null;
   /** 上傳時已經跑完的 Agent 模擬；還沒自己跑過時直接顯示它。 */
   initialRun?: AgentRun | null;
-  /** 示範模式：Gemini 那次跑好的結果，用來比對。 */
-  savedRun?: AgentRun | null;
 }) {
   const initial = formFromParams(preset);
   const [population, setPopulation] = useState<PopulationPreset>(
@@ -318,8 +299,6 @@ export function AgentRunPanel({
   }
 
   const result = run?.status === "DONE" ? run.result : null;
-  const sameAsSaved =
-    result && savedRun?.result ? sameResult(result, savedRun.result) : null;
   const leaveTotal = result
     ? Object.values(result.leave_reasons).reduce((a, b) => a + b, 0)
     : 0;
@@ -403,19 +382,22 @@ export function AgentRunPanel({
                 onChange={() => setArchetypeMode("reuse")}
               />
               {preset?.archetypes && savedArchetypes === preset.archetypes
-                ? "使用示範資料的人物原型"
+                ? "使用已產生的人物原型"
                 : "重播上次產生的原型"}
               {!savedArchetypes && "（尚無）"}
             </label>
-            <label className="radio">
-              <input
-                type="radio"
-                checked={archetypeMode === "generate"}
-                disabled={busy || !!preset}
-                onChange={() => setArchetypeMode("generate")}
-              />
-              由 Qwen 產生{preset ? "（示範模式不使用）" : "（冷啟動可能要數分鐘）"}
-            </label>
+            {/* 示範模式不呼叫 Qwen，不提供這個選項。 */}
+            {!preset && (
+              <label className="radio">
+                <input
+                  type="radio"
+                  checked={archetypeMode === "generate"}
+                  disabled={busy}
+                  onChange={() => setArchetypeMode("generate")}
+                />
+                由 Qwen 產生（冷啟動可能要數分鐘）
+              </label>
+            )}
           </fieldset>
         </div>
         <details className="seat-table">
@@ -492,13 +474,6 @@ export function AgentRunPanel({
       {result && run && (
         <>
           <section className="panel section-space">
-            {sameAsSaved !== null && (
-              <p className={`notice ${sameAsSaved ? "same" : "warm"}`}>
-                {sameAsSaved
-                  ? "這次後端即時模擬的結果，和 Gemini 那次跑好的結果完全相同。"
-                  : "這次的設定或後端版本和 Gemini 那次不同，結果有差異。"}
-              </p>
-            )}
             <div className="stat-row">
               <div>
                 <span>模擬人數</span>

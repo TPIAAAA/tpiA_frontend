@@ -46,20 +46,62 @@ export function scenarioTitle(scenario: Pick<StudyScenario, "name" | "injected_e
   if (add) return `「${add[1]}」多一個可同時使用的名額`;
   return scenario.name;
 }
-/** 後端時間沒有時區時視為 UTC，轉成台灣時間顯示。 */
-function utcTime(value: string) {
-  const time = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
-  return Number.isNaN(time.getTime())
-    ? value
-    : time.toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false });
-}
 function diffText(diff: KpiDiff | undefined) {
   if (!diff) return "—";
   const sign = diff.mean_diff > 0 ? "+" : "";
   return `${sign}${num(diff.mean_diff)}（${num(diff.ci_low)}～${num(diff.ci_high)}）`;
 }
-function riskScore(risk: StudyRisk) {
+/** 依「發生頻率 × 平均延誤」排序用。 */
+export function riskScore(risk: StudyRisk) {
   return risk.frequency * risk.mean_delay_min;
+}
+/** 一項模擬找出的延誤風險。inEvent：已在該事件頁面裡，標題改寫延誤來源，不重複活動名稱。 */
+export function StudyRiskCard({
+  risk,
+  inEvent = false,
+}: {
+  risk: StudyRisk;
+  inEvent?: boolean;
+}) {
+  const cause =
+    risk.cause_id && risk.cause_id !== risk.activity_id ? risk.cause_id : null;
+  return (
+    <article className="risk-card">
+      <div className="risk-heading">
+        <h4>
+          {inEvent
+            ? cause
+              ? `被「${cause}」拖延`
+              : "本身時長變動造成延誤"
+            : `${risk.activity_id}${cause ? `（被「${cause}」拖延）` : ""}`}
+        </h4>
+        <span className="tag warm">
+          {riskTypeLabels[risk.risk_type] || risk.risk_type}
+        </span>
+      </div>
+      <p>
+        <span>發生頻率</span>
+        {num(risk.frequency * 100, 0)}% 的模擬中延誤超過門檻
+      </p>
+      <p>
+        <span>平均延誤</span>
+        {num(risk.mean_delay_min)} 分鐘
+      </p>
+      {risk.counterfactual_reduction_min !== null && (
+        <p>
+          <span>移除後可減少</span>
+          {num(risk.counterfactual_reduction_min)} 分鐘
+          {risk.counterfactual_supported === false && "（重跑未支持這條因果）"}
+        </p>
+      )}
+      {risk.candidate_chain.length > 1 && (
+        <details>
+          <summary>延誤傳遞路徑（{risk.candidate_chain.length} 站）</summary>
+          <p>{risk.candidate_chain.join(" → ")}</p>
+        </details>
+      )}
+    </article>
+  );
 }
 
 export function StudyPanel({
@@ -67,14 +109,13 @@ export function StudyPanel({
   saved,
 }: {
   model: EventModel | null;
-  /** 示範模式：先顯示 Gemini 那次跑好的研究結果。 */
+  /** 先顯示已經跑好的研究結果（示範模式）。 */
   saved?: Study | null;
 }) {
   const [replications, setReplications] = useState(
     String(saved?.result?.replications ?? 200),
   );
   const [study, setStudy] = useState<Study | null>(saved ?? null);
-  const showingSaved = !!saved && study === saved;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showAllRisks, setShowAllRisks] = useState(false);
@@ -148,9 +189,7 @@ export function StudyPanel({
             </p>
           </div>
           <span className="tag">
-            {showingSaved
-              ? "Gemini 跑好的結果"
-              : study?.status === "DONE"
+            {study?.status === "DONE"
               ? "研究完成"
               : study?.status === "FAILED"
                 ? "研究失敗"
@@ -179,14 +218,6 @@ export function StudyPanel({
             <button onClick={() => run(study)}>查詢結果</button>
           )}
         </div>
-        {showingSaved && saved && (
-          <p className="notice warm section-space">
-            目前顯示的是 Gemini 那次跑好的結果（
-            {utcTime(saved.created_at)}，每個情境{" "}
-            {saved.result?.replications} 次）。按「重新研究」會用目前的後端即時重算；後端在
-            12-04 加入「休息時間可吸收延誤」的規則，重算的延誤會比這份少。
-          </p>
-        )}
         {error && (
           <p className="simulation-error" role="alert">
             {error}
@@ -225,41 +256,7 @@ export function StudyPanel({
             </div>
             <div className="risk-list">
               {shownRisks.map((risk, index) => (
-                <article className="risk-card" key={index}>
-                  <div className="risk-heading">
-                    <h4>
-                      {risk.activity_id}
-                      {risk.cause_id && risk.cause_id !== risk.activity_id
-                        ? `（被「${risk.cause_id}」拖延）`
-                        : ""}
-                    </h4>
-                    <span className="tag warm">
-                      {riskTypeLabels[risk.risk_type] || risk.risk_type}
-                    </span>
-                  </div>
-                  <p>
-                    <span>發生頻率</span>
-                    {num(risk.frequency * 100, 0)}% 的模擬中延誤超過門檻
-                  </p>
-                  <p>
-                    <span>平均延誤</span>
-                    {num(risk.mean_delay_min)} 分鐘
-                  </p>
-                  {risk.counterfactual_reduction_min !== null && (
-                    <p>
-                      <span>移除後可減少</span>
-                      {num(risk.counterfactual_reduction_min)} 分鐘
-                      {risk.counterfactual_supported === false &&
-                        "（重跑未支持這條因果）"}
-                    </p>
-                  )}
-                  {risk.candidate_chain.length > 1 && (
-                    <details>
-                      <summary>延誤傳遞路徑（{risk.candidate_chain.length} 站）</summary>
-                      <p>{risk.candidate_chain.join(" → ")}</p>
-                    </details>
-                  )}
-                </article>
+                <StudyRiskCard risk={risk} key={index} />
               ))}
             </div>
             {risks.length > 8 && (

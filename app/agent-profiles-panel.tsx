@@ -188,7 +188,6 @@ function FixtureProfiles({ fixture }: { fixture: PlanFixture }) {
               {fixture.profiles.archetypes_model || "LLM"} 依活動內容產生。
             </p>
           </div>
-          <span className="tag">示範資料</span>
         </div>
         <div className="stat-row">
           <div>
