@@ -2,7 +2,7 @@
   "name": "plan2sim-frontend",
   "version": "0.1.0",
   "private": true,
-  "scripts": {"dev": "next dev", "build": "next build", "start": "next start"},
+  "scripts": {"dev": "next dev", "build": "next build", "start": "next start", "test": "node --experimental-strip-types --test tests/*.test.mjs", "test:proxy": "node --test tests/proxy-integration.mjs", "check:gateway": "node --experimental-strip-types scripts/check-gateway.mjs", "export:gateway": "node scripts/export-gateway-openapi.mjs"},
   "dependencies": {"next": "^15.5.0", "react": "^19.1.0", "react-dom": "^19.1.0"},
   "devDependencies": {"typescript": "^5.6.0", "@types/node": "^22.0.0", "@types/react": "^19.1.0", "@types/react-dom": "^19.1.0"}
 }
