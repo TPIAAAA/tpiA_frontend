@@ -7,7 +7,7 @@ import {
 import { UpstreamConfigurationError } from "../../../../lib/upstream-config";
 import { randomUUID } from "node:crypto";
 import { allowedMethods, forwardedQuery } from "../../../../lib/proxy-routes";
-import { fixtureName, loadFixture } from "../../../../lib/fixture";
+import { fixtureName, loadFixture, replayResponse } from "../../../../lib/fixture";
 
 export const runtime = "nodejs";
 export const maxDuration = 1200;
@@ -27,6 +27,14 @@ async function proxy(
   headers.set("X-Request-ID", requestId);
   const started = Date.now();
   const signal = upstreamSignal(request.signal);
+  let fixture: string | null;
+  try {
+    fixture = fixtureName();
+  } catch (error) {
+    console.error(JSON.stringify({ event: "plan2sim.api.fixture_error", requestId, error: String(error) }));
+    return errorResponse("固定結果設定不正確，請管理者確認 PLAN2SIM_FIXTURE。", 500);
+  }
+  if (fixture) return fixtureResponse(fixture, request, endpoint, requestId);
   try {
     const config = backendConfig();
     for (const [name, value] of Object.entries(config.headers)) headers.set(name, value);
@@ -38,28 +46,6 @@ async function proxy(
         const file = form.get("file");
         if (!(file instanceof File) || !file.size || file.size > MAX_FILE)
           return errorResponse("請提供 20 MB 以內的非空白檔案。", 400);
-        if (endpoint === "documents/knowledge") {
-          let fixture;
-          try {
-            const name = fixtureName();
-            fixture = name ? await loadFixture(name) : null;
-          } catch (error) {
-            console.error(JSON.stringify({ event: "plan2sim.api.fixture_error", requestId, error: String(error) }));
-            return errorResponse("示範資料讀取失敗，請管理者確認 PLAN2SIM_FIXTURE 與 fixtures 資料夾。", 500);
-          }
-          if (fixture) {
-            console.info(JSON.stringify({
-              event: "plan2sim.api.fixture", requestId, endpoint, fixture: fixture.fixture?.name, ignoredFile: file.name,
-            }));
-            return Response.json(fixture, {
-              headers: {
-                "Cache-Control": "no-store",
-                "X-Request-ID": requestId,
-                "X-Plan2Sim-Upstream": "fixture",
-              },
-            });
-          }
-        }
         body = new FormData();
         body.set("file", file, file.name);
         if (endpoint.endsWith("compile"))
@@ -110,6 +96,27 @@ async function proxy(
     if (signal.aborted)
       return errorResponse("服務回應逾時，請稍後重試。", 504);
     return errorResponse("無法連線到活動分析後端，請確認服務已啟動。", 503);
+  }
+}
+
+/** 固定結果模式：全部從 fixtures 重播，不呼叫後端，每個人看到的結果都一樣。 */
+async function fixtureResponse(name: string, request: Request, endpoint: string, requestId: string) {
+  const headers = { "Cache-Control": "no-store", "X-Request-ID": requestId, "X-Plan2Sim-Upstream": "fixture" };
+  try {
+    if (request.method === "POST" && endpoint.startsWith("documents/")) {
+      if (Number(request.headers.get("content-length")) > MAX_FILE + 64 * 1024)
+        return errorResponse("檔案不能超過 20 MB。", 413);
+      const file = (await request.formData()).get("file");
+      if (!(file instanceof File) || !file.size || file.size > MAX_FILE)
+        return errorResponse("請提供 20 MB 以內的非空白檔案。", 400);
+      if (endpoint === "documents/knowledge")
+        return Response.json(await loadFixture(name), { headers });
+    }
+    const { status, body } = await replayResponse(name, request.method, endpoint, new URL(request.url).searchParams);
+    return Response.json(body, { status, headers });
+  } catch (error) {
+    console.error(JSON.stringify({ event: "plan2sim.api.fixture_error", requestId, endpoint, error: String(error) }));
+    return errorResponse("讀取已跑好的結果失敗，請管理者確認 fixtures 資料夾。", 500);
   }
 }
 export { proxy as GET, proxy as POST };

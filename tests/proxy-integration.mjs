@@ -27,7 +27,7 @@ before(async () => {
   await once(upstream, "listening");
   app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-p", "3102", "-H", "127.0.0.1"], {
     env: {
-      ...process.env, NEXT_TELEMETRY_DISABLED: "1", API_TRANSPORT: "digirunner",
+      ...process.env, PLAN2SIM_FIXTURE: "off", NEXT_TELEMETRY_DISABLED: "1", API_TRANSPORT: "digirunner",
       DIGIRUNNER_BASE_URL: `http://127.0.0.1:${upstream.address().port}/gateway`,
       DIGIRUNNER_AUTH_HEADER: "X-Api-Key", DIGIRUNNER_AUTH_VALUE: auth,
       BACKEND_API_URL: "http://127.0.0.1:1",

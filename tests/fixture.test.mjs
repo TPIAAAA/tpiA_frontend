@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixtureName, loadFixture } from "../lib/fixture.ts";
+import { fixtureName, loadFixture, replayResponse } from "../lib/fixture.ts";
 
-test("fixture mode is off unless PLAN2SIM_FIXTURE is set", () => {
+test("saved results are used unless PLAN2SIM_FIXTURE is off", () => {
   delete process.env.PLAN2SIM_FIXTURE;
-  assert.equal(fixtureName(), null);
+  assert.equal(fixtureName(), "my_plan-gemini");
   process.env.PLAN2SIM_FIXTURE = "  ";
+  assert.equal(fixtureName(), "my_plan-gemini");
+  process.env.PLAN2SIM_FIXTURE = "off";
   assert.equal(fixtureName(), null);
+  delete process.env.PLAN2SIM_FIXTURE;
 });
 
 test("fixture names cannot leave the fixtures folder", () => {
@@ -41,4 +44,26 @@ test("my_plan-gemini fixture is a complete knowledge response", async () => {
   assert.equal(agent_run.result.agent_count, 64);
   assert.equal(study.status, "DONE");
   assert.equal(study.result.replications, 200);
+});
+
+test("every backend call replays the saved results", async () => {
+  const name = "my_plan-gemini";
+  const empty = new URLSearchParams();
+  const compiled = await replayResponse(name, "POST", "documents/compile", empty);
+  assert.equal(compiled.status, 200);
+  assert.equal(compiled.body.ir.activities.length, 31);
+  const experiment = await replayResponse(name, "POST", "experiments", empty);
+  assert.equal((await replayResponse(name, "GET", `experiments/${experiment.body.id}`, empty)).body.status, "DONE");
+  const run = await replayResponse(name, "POST", "agent-runs", empty);
+  const id = run.body.id;
+  const done = await replayResponse(name, "GET", `agent-runs/${id}`, empty);
+  assert.equal(done.body.result.agent_count, 64);
+  const agents = await replayResponse(name, "GET", `agent-runs/${id}/agents`, new URLSearchParams("offset=50&limit=50"));
+  assert.deepEqual([agents.body.total, agents.body.items.length], [64, 14]);
+  const mine = await replayResponse(name, "GET", `agent-runs/${id}/events`, new URLSearchParams("agent_id=participant_0001&limit=2000"));
+  assert.ok(mine.body.total > 0);
+  assert.ok(mine.body.items.every((e) => e.agent_id === "participant_0001"));
+  const study = await replayResponse(name, "POST", "studies", empty);
+  assert.equal((await replayResponse(name, "GET", `studies/${study.body.id}`, empty)).body.status, "DONE");
+  assert.equal((await replayResponse(name, "GET", "agent-runs/unknown", empty)).status, 404);
 });

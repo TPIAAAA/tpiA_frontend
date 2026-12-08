@@ -1,3 +1,4 @@
+import { fixtureName } from "../../../lib/fixture";
 // Wake the LLM GPU when the page opens. Modal shuts the GPU down after 5 idle
 // minutes and the next request waits ~2 minutes for it to boot, so start that
 // boot while the user is still choosing a file. The request runs in the
@@ -9,7 +10,7 @@ let lastWake = 0;
 
 export async function POST() {
   // 示範模式不呼叫 AI，也就不需要叫醒 GPU。
-  if (process.env.PLAN2SIM_FIXTURE?.trim())
+  if (activeFixture())
     return Response.json({ started: false, fixture: true });
   const base = process.env.LLM_BASE_URL?.replace(/\/$/, "");
   const key = process.env.LLM_API_KEY;
@@ -26,4 +27,12 @@ export async function POST() {
     lastWake = 0; // let the next page load try again
   });
   return Response.json({ started: true });
+}
+
+function activeFixture() {
+  try {
+    return fixtureName() !== null;
+  } catch {
+    return true; // 設定錯誤時也不要呼叫 AI
+  }
 }

@@ -1,3 +1,4 @@
+import { fixtureName } from "../../../lib/fixture";
 import {
   AgentError,
   readKnowledge,
@@ -7,7 +8,7 @@ import { errorResponse, upstreamSignal } from "../../../lib/server-api";
 export const runtime = "nodejs";
 export const maxDuration = 1200;
 export async function POST(request: Request) {
-  if (process.env.PLAN2SIM_FIXTURE?.trim())
+  if (activeFixture())
     return errorResponse("示範模式不呼叫 AI 分析，風險請看模擬量化分析。", 409);
   try {
     const body = await request.text();
@@ -34,5 +35,13 @@ export async function POST(request: Request) {
     )
       return errorResponse("AI 分析逾時，請稍後重試。", 504);
     return errorResponse("AI 分析暫時無法完成，請稍後重試。");
+  }
+}
+
+function activeFixture() {
+  try {
+    return fixtureName() !== null;
+  } catch {
+    return true; // 設定錯誤時也不要呼叫 AI
   }
 }
